@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=lazy-backend
+Exec=lazy-backend
+Icon=lazy-backend
+Categories=Development;
+Terminal=false
+Keywords=wails
+Version=1.0
+StartupNotify=false
