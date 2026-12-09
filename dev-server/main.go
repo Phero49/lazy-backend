@@ -139,9 +139,10 @@ type RunningPlugin struct {
 }
 
 var (
-	runningPlugins = make(map[string]*RunningPlugin)
-	pluginsMu      sync.RWMutex
-	emitEvent      func(string, any)
+	runningPlugins  = make(map[string]*RunningPlugin)
+	startingPlugins = make(map[string]bool)
+	pluginsMu       sync.RWMutex
+	emitEvent       func(string, any)
 )
 
 // SetEventEmitter connects plugin lifecycle events to the Wails application.
@@ -171,19 +172,24 @@ func Register(route *http.ServeMux) {
 		}
 
 		pluginsMu.Lock()
-		if rp, exists := runningPlugins[reg.Name]; exists {
+		rp, exists := runningPlugins[reg.Name]
+		if exists {
 			rp.Port = reg.Port
-			p, err := (&projectIO.PluginService{}).GetPlugin(reg.Name)
-			if err != nil {
-				fmt.Println("error getting plugin", p)
-			}
-			fmt.Println(p.Manifest, "plugin-----", reg.Name)
-			emitWailsEvent("pluginRegistered", map[string]any{
-				"port":   reg.Port,
-				"plugin": p.Manifest,
-			})
 		}
 		pluginsMu.Unlock()
+
+		if exists {
+			plugin, err := (&projectIO.PluginService{}).GetPlugin(reg.Name)
+			if err != nil {
+				http.Error(w, fmt.Sprintf("failed to load plugin manifest: %v", err), http.StatusInternalServerError)
+				return
+			}
+			emitWailsEvent("pluginRegistered", map[string]any{
+				"name":   reg.Name,
+				"port":   reg.Port,
+				"plugin": plugin.Manifest,
+			})
+		}
 
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprint(w, "registered")
@@ -216,20 +222,99 @@ func (*PluginRuntimeService) StartProjectDependencies(project string) {
 	wg.Wait()
 }
 
-func startPlugin(plugin projectIO.PluginItem) {
+// StartPlugin launches one plugin that is active in the specified project.
+func (*PluginRuntimeService) StartPlugin(project, pluginName string) error {
+	if project == "" {
+		return fmt.Errorf("project name cannot be empty")
+	}
+	if pluginName == "" {
+		return fmt.Errorf("plugin name cannot be empty")
+	}
+
+	activePlugins, err := (&projectIO.PluginService{}).GetActivePlugins(project)
+	if err != nil {
+		return fmt.Errorf("failed to load active plugins: %w", err)
+	}
+	for _, plugin := range activePlugins {
+		if plugin.Name == pluginName {
+			return startPlugin(plugin)
+		}
+	}
+	return fmt.Errorf("plugin %q is not active in project %q", pluginName, project)
+}
+
+// StopPlugin stops one running plugin process.
+func (*PluginRuntimeService) StopPlugin(pluginName string) error {
+	if pluginName == "" {
+		return fmt.Errorf("plugin name cannot be empty")
+	}
+
+	pluginsMu.Lock()
+	if startingPlugins[pluginName] {
+		pluginsMu.Unlock()
+		return fmt.Errorf("plugin %q is still starting", pluginName)
+	}
+	running, exists := runningPlugins[pluginName]
+	if exists {
+		delete(runningPlugins, pluginName)
+	}
+	pluginsMu.Unlock()
+
+	if !exists {
+		return fmt.Errorf("plugin %q is not running", pluginName)
+	}
+
+	running.Cancel()
+	emitWailsEvent("plugin:stopped", pluginName)
+	fmt.Printf("[devserver] Stopped plugin '%s'\n", pluginName)
+	return nil
+}
+
+func startPlugin(plugin projectIO.PluginItem) error {
 	if plugin.Path == "" {
-		emitPluginError(plugin.Name, "plugin has no path")
-		return
+		err := fmt.Errorf("plugin has no path")
+		emitPluginError(plugin.Name, err.Error())
+		return err
 	}
 
 	startCmd := plugin.Run
-
-	if startCmd == "" {
-		emitPluginError(plugin.Name, "plugin has no start command in manifest")
-		return
+	detail, err := (&projectIO.PluginService{}).GetPlugin(plugin.Name)
+	if err != nil {
+		startErr := fmt.Errorf("failed to load plugin manifest: %w", err)
+		emitPluginError(plugin.Name, startErr.Error())
+		return startErr
+	}
+	if detail.Manifest.Run != "" {
+		startCmd = detail.Manifest.Run
 	}
 
+	if startCmd == "" {
+		err := fmt.Errorf("plugin has no start command in manifest")
+		emitPluginError(plugin.Name, err.Error())
+		return err
+	}
+
+	pluginsMu.Lock()
+	if _, exists := runningPlugins[plugin.Name]; exists || startingPlugins[plugin.Name] {
+		pluginsMu.Unlock()
+		return fmt.Errorf("plugin %q is already running or starting", plugin.Name)
+	}
+	startingPlugins[plugin.Name] = true
+	pluginsMu.Unlock()
+	defer func() {
+		pluginsMu.Lock()
+		delete(startingPlugins, plugin.Name)
+		pluginsMu.Unlock()
+	}()
+
 	ctx, cancel := context.WithCancel(context.Background())
+	running := &RunningPlugin{
+		Name:   plugin.Name,
+		Cancel: cancel,
+	}
+	pluginsMu.Lock()
+	runningPlugins[plugin.Name] = running
+	pluginsMu.Unlock()
 
 	// Try to parse the command
 	parts := strings.Fields(startCmd)
@@ -263,6 +348,7 @@ func startPlugin(plugin projectIO.PluginItem) {
 
 	fmt.Println(plugin.Path)
 	cmd.Dir = plugin.Path
+	running.Cmd = cmd
 
 	cmd.Env = append(os.Environ(),
 		fmt.Sprintf("DEV_SERVER_PORT=%d", GetDevServerPort()),
@@ -273,36 +359,71 @@ func startPlugin(plugin projectIO.PluginItem) {
 
 	if err := cmd.Start(); err != nil {
 		cancel()
-		emitPluginError(plugin.Name, fmt.Sprintf("failed to start: %v", err))
-		return
+		pluginsMu.Lock()
+		if runningPlugins[plugin.Name] == running {
+			delete(runningPlugins, plugin.Name)
+		}
+		pluginsMu.Unlock()
+		startErr := fmt.Errorf("failed to start: %w", err)
+		emitPluginError(plugin.Name, startErr.Error())
+		return startErr
 	}
 
-	pluginsMu.Lock()
-	runningPlugins[plugin.Name] = &RunningPlugin{
-		Name:   plugin.Name,
-		Cmd:    cmd,
-		Cancel: cancel,
-	}
-	pluginsMu.Unlock()
+	processDone := make(chan struct{})
+	var processErr error
+	go func() {
+		processErr = cmd.Wait()
+		close(processDone)
+	}()
 
 	fmt.Printf("[devserver] Started '%s' (pid %d), waiting for registration...\n", plugin.Name, cmd.Process.Pid)
 
-	if !waitForRegistration(plugin.Name, registrationTimeout) {
+	if err := waitForRegistration(plugin.Name, registrationTimeout, processDone, &processErr); err != nil {
 		cancel()
 		pluginsMu.Lock()
-		delete(runningPlugins, plugin.Name)
+		if runningPlugins[plugin.Name] == running {
+			delete(runningPlugins, plugin.Name)
+		}
 		pluginsMu.Unlock()
-		emitPluginError(plugin.Name, fmt.Sprintf("failed to register within %s", registrationTimeout))
-		return
+		<-processDone
+		startErr := err
+		emitPluginError(plugin.Name, startErr.Error())
+		return startErr
 	}
 
 	emitPluginSuccess(plugin.Name)
+	go func() {
+		<-processDone
+		pluginsMu.Lock()
+		if runningPlugins[plugin.Name] != running {
+			pluginsMu.Unlock()
+			return
+		}
+		delete(runningPlugins, plugin.Name)
+		pluginsMu.Unlock()
+
+		if processErr != nil {
+			emitPluginError(plugin.Name, fmt.Sprintf("plugin process exited: %v", processErr))
+			return
+		}
+		emitWailsEvent("plugin:stopped", plugin.Name)
+	}()
+	return nil
 }
 
-// waitForRegistration polls until the plugin has a non-empty Port or timeout expires.
-func waitForRegistration(name string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+// waitForRegistration polls until the plugin registers, exits, or times out.
+func waitForRegistration(
+	name string,
+	timeout time.Duration,
+	processDone <-chan struct{},
+	processErr *error,
+) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
 		pluginsMu.RLock()
 		rp, exists := runningPlugins[name]
 		port := ""
@@ -312,11 +433,20 @@ func waitForRegistration(name string, timeout time.Duration) bool {
 		pluginsMu.RUnlock()
 
 		if port != "" {
-			return true
+			return nil
 		}
-		time.Sleep(250 * time.Millisecond)
+
+		select {
+		case <-processDone:
+			if *processErr != nil {
+				return fmt.Errorf("plugin process exited before registration: %w", *processErr)
+			}
+			return fmt.Errorf("plugin process exited before registration")
+		case <-timer.C:
+			return fmt.Errorf("failed to register within %s", timeout)
+		case <-ticker.C:
+		}
 	}
-	return false
 }
 
 // StopAllPlugins kills all running plugin processes.

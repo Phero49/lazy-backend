@@ -62,7 +62,7 @@
     <div class="max-width-600 q-mx-auto">
       <div class="column q-gutter-y-lg">
         <div
-          v-for="(val, key) in config"
+          v-for="(val, key) in visibleConfig"
           :key="key"
           class="column q-gutter-y-xs"
         >
@@ -91,49 +91,63 @@
   </div>
   <div v-else class="col column items-center justify-center text-grey-9">
     <q-icon name="bi-sliders" size="64px" class="q-mb-md opacity-20" />
-    <div class="text-subtitle2">Select a configuration to edit</div>
+    <div class="text-subtitle2">Configuration not found</div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, watch } from "vue";
-import { useRoute } from "vue-router";
+import { computed, ref, watch } from "vue";
 import { GetProjectEnv, SaveProjectEnv } from "../../bindings/lazy-backend/services/projectsservice";
 import { useAppContextStore } from "../store/appContext";
 import { useQuasar } from "quasar";
 
-const route = useRoute();
 const store = useAppContextStore();
 const $q = useQuasar();
+const props = defineProps<{
+  category: "database" | "ssh" | "apiKeys";
+  name: string;
+  envKeys?: string[];
+}>();
 
-const category = ref(route.params.category as string);
-const name = ref(route.params.name as string);
+const category = computed(() => props.category);
+const name = computed(() => props.name);
 const config = ref<any>(null);
 const originalConfig = ref<any>(null);
+const visibleConfig = computed(() => {
+  if (!config.value || !props.envKeys?.length) {
+    return config.value;
+  }
+
+  return Object.fromEntries(
+    props.envKeys
+      .filter((key) => Object.prototype.hasOwnProperty.call(config.value, key))
+      .map((key) => [key, config.value[key]]),
+  );
+});
 
 const loadConfig = async () => {
-  category.value = route.params.category as string;
-  name.value = route.params.name as string;
+  config.value = null;
+  originalConfig.value = null;
+  if (!store.currentProject || !category.value || !name.value) {
+    return;
+  }
 
-  if (store.currentProject && category.value && name.value) {
-    const envData = await GetProjectEnv(store.currentProject);
-    const categoryData = envData[category.value];
-    if (categoryData) {
-      const item = categoryData.find(
-        (i: any) => Object.keys(i)[0] === name.value,
-      );
-      if (item) {
-        config.value = JSON.parse(JSON.stringify(item[name.value]));
-        originalConfig.value = JSON.parse(JSON.stringify(item[name.value]));
-      }
-    }
+  const envData = await GetProjectEnv(store.currentProject);
+  if (!envData) return;
+  const categoryData = envData[category.value];
+  const item = categoryData?.find(
+    (entry: any) => Object.keys(entry)[0] === name.value,
+  );
+  if (item) {
+    config.value = JSON.parse(JSON.stringify(item[name.value]));
+    originalConfig.value = JSON.parse(JSON.stringify(item[name.value]));
   }
 };
 
-onMounted(loadConfig);
 watch(
-  () => [route.params.category, route.params.name, store.currentProject],
+  () => [category.value, name.value, store.currentProject],
   loadConfig,
+  { immediate: true },
 );
 
 const getIcon = (cat: string) => {
@@ -173,6 +187,7 @@ const deleteConfig = () => {
     if (!store.currentProject) return;
     try {
       const envData = await GetProjectEnv(store.currentProject);
+      if (!envData) return;
       const categoryData = envData[category.value];
       if (categoryData) {
         const index = categoryData.findIndex(
@@ -205,6 +220,10 @@ const saveChanges = async () => {
   if (!store.currentProject) return;
   try {
     const envData = await GetProjectEnv(store.currentProject);
+    if (!envData) {
+      $q.notify({ type: "negative", message: "Could not load project environment" });
+      return;
+    }
     const categoryData = envData[category.value];
     if (categoryData) {
       const item = categoryData.find(

@@ -12,7 +12,11 @@ export interface Database {
 export interface DatabaseEndPoints {
     "attributes": EndPointData;
     "import-database": EndPointData;
+    "create-project": EndPointData;
     "compile": EndPointData;
+    "compile-project": EndPointData;
+    "compile-end-point": EndPointData;
+    "run-project": EndPointData;
 }
 
 export interface Dependence {
@@ -42,6 +46,7 @@ export interface DependencySchema {
 export interface EndPointData {
     "method": string;
     "route": string;
+    "url": string;
 }
 
 /**

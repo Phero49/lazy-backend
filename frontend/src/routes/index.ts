@@ -80,14 +80,6 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: "env/edit/:category/:name",
-        components: {
-          default: () => import("../pages/EnvEditorPage.vue"),
-
-          right: Placeholder("Config Inspector"),
-        },
-      },
-      {
         name: "update-env",
         path: "env/update/:type",
         components: {

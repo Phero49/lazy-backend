@@ -19,68 +19,60 @@
 
           <div ref="fieldTableContainer"style="overflow-x: scroll; width: 99%" class="custom-scroll">
             <q-markup-table
-              bordered
+              
               style=""
               :wrap-cells="true"
-              :separator="'cell'"
+              :separator="'horizontal'"
               class="bg-dark-soft q-mr-md no-shadow"
             >
               <thead class="bg-grey-9">
                 <tr>
-                  <th
-                    class="text-center"
-                    :key="key.value"
-                    v-for="key in columns"
-                  >
-                    {{ key.value }}
-                    <q-tooltip>
-                      {{ key.tooltip }}
-                    </q-tooltip>
+                  <th class="text-center" :key="key.value" v-for="key in columns">
+                    <template v-if="key.value !== 'actions'">
+                      {{ key.value }}
+                      <q-tooltip>{{ key.tooltip }}</q-tooltip>
+                    </template>
                   </th>
                 </tr>
               </thead>
               <tbody v-if="fields">
                 <tr
-                  v-for="(value, i) in filteredFields"
-                  :key="i"
-                  :id="`row-${i}`"
-                  :data-field="value.name"
+                  v-for="{ field, index } in filteredFields"
+                  :key="field.name + index"
+                  :id="`row-${index}`"
+                  :data-field="field.name"
                 >
                   <td
                     class="text-center"
                     v-for="{ tooltip, value: key } in columns"
+                    :key="key"
                   >
-                    <div v-if="key == 'actions'" style="min-width: 140px">
-                      <div class="row q-gutter-x-sm no-wrap">
-                        <q-card-actions align="center">
-                          <q-btn
-                            color="negative"
-                            dense
-                            icon="delete"
-                            size="sm"
-                            flat
-                            @click="deleteField(i)"
-                          />
-                          <q-btn
-                            flat
-                            size="sm"
-                            @click="addField(i)"
-                            dense
-                            :icon="symRoundedAddRowAbove"
-                          >
-                            <q-tooltip> add row above </q-tooltip>
-                          </q-btn>
-                          <q-btn
-                            flat
-                            size="sm"
-                            dense
-                            @click="addField(i + 1)"
-                            :icon="symRoundedAddRowBelow"
-                          >
-                            <q-tooltip> add row below </q-tooltip>
-                          </q-btn>
-                        </q-card-actions>
-                      </div>
+                    <div v-if="key === 'actions'">
+                      <q-btn flat round dense size="sm" icon="more_horiz" aria-label="Column actions">
+                        <q-menu dark>
+                          <q-list dense style="min-width: 170px">
+                            <q-item clickable v-close-popup @click="addField(index)">
+                              <q-item-section avatar>
+                                <q-icon :name="symRoundedAddRowAbove" />
+                              </q-item-section>
+                              <q-item-section>Add row above</q-item-section>
+                            </q-item>
+                            <q-item clickable v-close-popup @click="addField(index + 1)">
+                              <q-item-section avatar>
+                                <q-icon :name="symRoundedAddRowBelow" />
+                              </q-item-section>
+                              <q-item-section>Add row below</q-item-section>
+                            </q-item>
+                            <q-separator />
+                            <q-item clickable v-close-popup @click="deleteField(index)">
+                              <q-item-section avatar>
+                                <q-icon name="delete" color="negative" />
+                              </q-item-section>
+                              <q-item-section class="text-negative">Delete column</q-item-section>
+                            </q-item>
+                          </q-list>
+                        </q-menu>
+                      </q-btn>
                     </div>
 
                     <div v-else>
@@ -90,13 +82,13 @@
                             emits('saveChanges')
                           }
                         "
-                        :value="fields[i][key as keyof io.Field]"
+                        :value="fields[index][key as keyof io.Field]"
                         :read-only="
-                          key === 'length' && fields[i]['type'] == 'datetime'
+                          key === 'length' && fields[index]['type'] == 'datetime'
                         "
                         @update:value="
                           (v) => {
-                            fields![i][key as keyof io.Field] = v as never;
+                            fields![index][key as keyof io.Field] = v as never;
                           }
                         "
                         :label="key"
@@ -194,7 +186,7 @@ const availableDataTypes = ref([
   "enum",
 ]);
 const columns = [
-  { value: "actions", tooltip: "table actions" },
+  { value: "actions", tooltip: "column actions" },
   { value: "name", tooltip: "Column name identifier" },
   { value: "type", tooltip: "Data type" },
   {
@@ -215,11 +207,16 @@ const columns = [
 ];
 const filteredFields = computed(() => {
   if (!props.fields) return [];
-  if (!filterColumn.value) return props.fields;
+  if (!filterColumn.value) {
+    return props.fields.map((field, index) => ({ field, index }));
+  }
   const search = filterColumn.value.toLowerCase();
-  return props.fields.filter((f: { name: string }) =>
-    f.name.toLowerCase().includes(search),
-  );
+  return props.fields.reduce<{ field: io.Field; index: number }[]>((matches, field, index) => {
+    if (field.name.toLowerCase().includes(search)) {
+      matches.push({ field, index });
+    }
+    return matches;
+  }, []);
 });
 
 function deleteField(index: number) {

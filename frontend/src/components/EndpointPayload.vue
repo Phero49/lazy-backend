@@ -9,7 +9,7 @@
       >
         <div class="col-auto q-mr-md">
           <TableCellEditor
-            :value="item.dataSource"
+            :value="normalizePayloadDataSource(item.dataSource)"
             :type="'select'"
             :options="getDataSource()"
             @update:value="updatePayload($event, index, 'dataSource')"
@@ -29,8 +29,8 @@
         <div class="col-auto q-mr-lg">
           <TableCellEditor
             type="select"
-            :options="['string', 'int', 'float', 'file', 'array', 'object']"
-            :value="item.dataType"
+            :options="[...dataTypes]"
+            :value="normalizeDataType(item.dataType)"
             @update:value="updatePayload($event, index, 'dataType')"
           />
         </div>
@@ -74,6 +74,11 @@ import { biPlus } from "@quasar/extras/bootstrap-icons";
 import { Payload } from "../store/appContext";
 import TableCellEditor from "./TableCellEditor.vue";
 import { computed } from "vue";
+import { dataTypes, normalizeDataType } from "~/utils/dataTypes";
+import {
+  normalizePayloadDataSource,
+  payloadDataSources,
+} from "~/utils/payloadSources";
 
 const props = defineProps<{ payload: Payload[]; method: string }>();
 function updatePayload(
@@ -81,7 +86,13 @@ function updatePayload(
   index: number,
   column: keyof Payload,
 ) {
-  props.payload[index][column] = p as never;
+  const value =
+    column === "dataType"
+      ? normalizeDataType(String(p))
+      : column === "dataSource"
+        ? normalizePayloadDataSource(String(p))
+        : p;
+  props.payload[index][column] = value as never;
 }
 const method = computed(() => props.method);
 
@@ -89,11 +100,13 @@ function removeSpecificRow(index: number) {
   props.payload.splice(index,1)
 }
 function getDataSource() {
-  const sources = ["form", "param", "query"];
+  const sources = payloadDataSources.filter(
+    (source) => source !== "body" && source !== "context",
+  );
   if (["PUT", "POST"].includes(method.value!)) {
-    sources.unshift("body");
+    return ["body", ...sources, "context"];
   }
-  return sources;
+  return [...sources, "context"];
 }
 
 const modifyRows = (add: boolean) => {

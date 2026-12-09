@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+    <title>lazy-backend</title>
+    <g>
+        <!-- Main color -->
+        <g fill="#4ADE9A" stroke="#4ADE9A">
+            <line x1="6" y1="54" x2="22" y2="54" stroke-width="7" stroke-linecap="round"/>
+            <line x1="78" y1="54" x2="94" y2="54" stroke-width="7" stroke-linecap="round"/>
+            <circle cx="6" cy="54" r="5"/>
+            <circle cx="94" cy="54" r="5"/>
+            <rect x="22" y="31" width="56" height="46" rx="13" stroke="none"/>
+
+            <!-- Backend symbols -->
+            <path d="M70 13h9l-9 10h9"
+                  fill="none" stroke-width="3"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M83 4h6l-6 7h6"
+                  fill="none" stroke-width="2.4"
+                  stroke-linecap="round" stroke-linejoin="round"
+                  opacity=".7"/>
+        </g>
+
+        <!-- Contrasting eyes -->
+        <path d="M33 52q7 8 14 0M53 52q7 8 14 0"
+              fill="none" stroke="#14161C"
+              stroke-width="5" stroke-linecap="round"/>
+    </g>
+</svg>

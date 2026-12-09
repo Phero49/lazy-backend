@@ -4,14 +4,214 @@ import {
 } from "#/bindings/lazy-backend/services/dependencyservice";
 import { Dialog, Notify } from "quasar";
 import { DependencyMethods } from "..";
+import { normalizeDataType } from "~/utils/dataTypes";
+import { normalizePayloadDataSource } from "~/utils/payloadSources";
 import {
+  type ConditionExpression,
+  type ConditionExpressionPart,
+  type ConditionGate,
+  type DatabaseOperations,
   type EndPointList,
-  OperationBlockData,
+  type HTTPMethods,
+  type OperationBlock,
+  type OperationBlockData,
+  type Payload,
   type Routes,
   useAppContextStore,
 } from "../store/appContext";
 
 const appContext = useAppContextStore();
+
+export type NormalizedOperationBlock = Omit<OperationBlock, "condition"> & {
+  condition: Omit<ConditionGate, "disableCondition"> | null;
+};
+
+export type NormalizedRoute = Omit<Routes, "data" | "method"> & {
+  method: HTTPMethods;
+  data: {
+    payload: Payload[];
+    operations: NormalizedOperationBlock[];
+  };
+};
+
+function normalizeConditionPart(
+  part: ConditionExpressionPart | null,
+): ConditionExpressionPart | null {
+  if (!part) {
+    return null;
+  }
+  return {
+    ...part,
+    value: Array.isArray(part.value) ? [...part.value] : part.value,
+    ...(part.valueType
+      ? { valueType: normalizeDataType(part.valueType) as ConditionExpressionPart["valueType"] }
+      : {}),
+  };
+}
+
+function normalizeCondition(
+  condition: ConditionExpression,
+): ConditionExpression {
+  return {
+    ...condition,
+    left: normalizeConditionPart(condition.left),
+    right: normalizeConditionPart(condition.right),
+  };
+}
+
+function normalizeDatabaseOperation(
+  operation: DatabaseOperations,
+): DatabaseOperations {
+  const query = operation.query;
+  return {
+    ...operation,
+    query: {
+      ...query,
+      tables: query.tables.map((table) => ({
+        ...table,
+        ...(table.join
+          ? {
+              join: {
+                ...table.join,
+                conditions: table.join.conditions.map((condition) => ({
+                  ...condition,
+                  right: { ...condition.right },
+                })),
+              },
+            }
+          : {}),
+      })),
+      columns: query.columns.map((column) => ({
+        ...column,
+        ...(column.attributes
+          ? {
+              attributes: column.attributes.map((attribute) => ({
+                ...attribute,
+                values: attribute.values.map((value) => ({ ...value })),
+              })),
+            }
+          : {}),
+      })),
+      ...(query.values
+        ? { values: query.values.map((value) => ({ ...value })) }
+        : {}),
+      where: query.where.map((condition) => ({
+        ...condition,
+        column: { ...condition.column },
+        value: {
+          ...condition.value,
+          column: { ...condition.value.column },
+        },
+      })),
+    },
+  };
+}
+
+function normalizeOperationData(data: OperationBlockData): OperationBlockData {
+  switch (data.type) {
+    case "database":
+      return {
+        type: "database",
+        databaseBlock: normalizeDatabaseOperation(data.databaseBlock),
+      };
+    case "dependency":
+      return {
+        type: "dependency",
+        dependenceBlock: {
+          ...data.dependenceBlock,
+          params: data.dependenceBlock.params.map((param) => ({
+            ...param,
+            value: {
+              ...param.value,
+              type: normalizeDataType(param.value.type),
+            },
+          })),
+        },
+      };
+    case "apiResponse":
+      return {
+        type: "apiResponse",
+        apiResponse: {
+          ...data.apiResponse,
+          userMessage: {
+            ...data.apiResponse.userMessage,
+            dataType: normalizeDataType(data.apiResponse.userMessage.dataType),
+          },
+        },
+      };
+  }
+}
+
+function normalizeOperationBlock(block: OperationBlock): NormalizedOperationBlock {
+  const condition =
+    block.condition && block.condition.disableCondition === false
+      ? {
+          type: block.condition.type,
+          data: block.condition.data.map(normalizeCondition),
+        }
+      : null;
+
+  return {
+    condition,
+    data: block.data.map(normalizeOperationData),
+  };
+}
+
+/**
+ * Normalizes one editor route for compiler input.
+ */
+export function normalizeEndpointForCompilation(
+  endpoint: Routes,
+): NormalizedRoute {
+  const pathSegments = endpoint.path
+    .split("/")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (pathSegments.length === 0) {
+    throw new Error(
+      `Cannot normalize endpoint "${endpoint.name}": path is empty`,
+    );
+  }
+
+  return {
+    method: endpoint.method.toUpperCase() as HTTPMethods,
+    path: `/${pathSegments.join("/")}`,
+    name: endpoint.name,
+    data: {
+      payload: (endpoint.data?.payload ?? []).map((payload) => ({
+        ...payload,
+        dataSource: normalizePayloadDataSource(payload.dataSource) as Payload["dataSource"],
+        dataType: normalizeDataType(payload.dataType),
+      })),
+      operations: (endpoint.data?.operations ?? []).map(
+        normalizeOperationBlock,
+      ),
+    },
+  };
+}
+
+/**
+ * Flattens the editor's endpoint tree into compiler-ready routes, excluding
+ * group/UI state and normalizing legacy type names.
+ */
+export function normalizeEndpointsForCompilation(
+  endpointTree: EndPointList[],
+): NormalizedRoute[] {
+  const routes: NormalizedRoute[] = [];
+
+  const visit = (group: EndPointList) => {
+    for (const child of group.children) {
+      if ("children" in child) {
+        visit(child);
+        continue;
+      }
+      routes.push(normalizeEndpointForCompilation(child));
+    }
+  };
+
+  endpointTree.forEach(visit);
+  return routes;
+}
 
 export async function getDependencyAllExports() {
   const exports: DependencyMethods[] = [];
@@ -39,7 +239,7 @@ export function useEndPointContext(route?: Routes) {
     }
     if (v) {
       route.data?.payload.push({
-        dataType: "int",
+        dataType: "integer",
         fieldName: "start_at",
         dataSource: "query",
         required: true,

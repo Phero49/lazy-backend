@@ -50,7 +50,7 @@ respond with </div>
           </q-select>
         </div>
         <div class="q-pl-sm col-2">
-          <q-select v-model="dataType"  :options="dataTypes" dense label="data type" filled />
+          <q-select v-model="dataType" :options="dataTypes" dense label="data type" filled />
         </div>
         <div class="col-6 q-pl-sm">
           <div>
@@ -92,8 +92,9 @@ respond with </div>
 </template>
 
 <script lang="ts" setup>
-import { onMounted, ref } from 'vue';
-import { dataTypes, getStatuesCodeList } from '~/utils/apiSchema';
+import { computed, ref } from 'vue';
+import { getStatuesCodeList } from '~/utils/apiSchema';
+import { dataTypes, normalizeDataType } from '~/utils/dataTypes';
 import { ApiResponse, BlockScope } from '..';
 import BlockUnitWrapper from './BlockUnitWrapper.vue';
 
@@ -102,7 +103,12 @@ const props =  defineProps<{
   httpResponse:ApiResponse,
   scope:BlockScope}>()
 const statusCode = ref('')
-const dataType = ref<string>('null')
+const dataType = computed({
+  get: () => normalizeDataType(props.httpResponse.userMessage.dataType),
+  set: (value: string) => {
+    props.httpResponse.userMessage.dataType = normalizeDataType(value);
+  },
+});
 const returnStaticType =  ref(false)
 const message  = ref("null")
 
@@ -123,10 +129,6 @@ function filterStatusCodes(val: string, update: (fn: () => void) => void) {
     }
   })
 }
-
-onMounted(() => {
-  
-})
 
 </script>
 

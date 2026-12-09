@@ -1,72 +1,7 @@
 <template>
   <q-layout view="hHh LpR fFf" class="bg-dark-page text-grey-5">
     <!-- Sleek Top Header -->
-    <q-header class="bg-dark-soft border-bottom">
-      <q-toolbar class="q-px-lg">
-        <div class="row items-center q-gutter-x-md">
-          <div class="app-logo">
-            <q-icon name="bi-lightning-fill" color="primary" size="20px" />
-          </div>
-          <div class="column">
-            <span
-              class="text-white text-weight-bolder text-uppercase tracking-m size-12"
-              >Lazy Backend</span
-            >
-            <span
-              class="text-primary text-weight-bold size-9 text-uppercase tracking-xl"
-              >System V2</span
-            >
-          </div>
-        </div>
-
-        <q-space />
-
-        <!-- Minimal Search -->
-        <q-select
-          dark
-          dense
-          standout
-          v-model="search"
-          :label="store.currentProject || 'no project selected'"
-          class="search-input gt-sm"
-        >
-        
-        </q-select>
-
-        <q-space />
-
-        <div class="row items-center q-gutter-x-sm">
-          <q-btn
-            flat
-            round
-            dense
-            icon="bi-layout-sidebar-inset"
-            @click="store.toggleExplorer()"
-            :color="store.isExplorerOpen ? 'primary' : 'grey'"
-            size="sm"
-          />
-          <q-btn
-            flat
-            round
-            dense
-            icon="bi-layout-sidebar-inset-reverse"
-            @click="store.toggleInspector()"
-            :color="store.isInspectorOpen ? 'primary' : 'grey'"
-            size="sm"
-          />
-          <q-separator vertical dark class="q-mx-sm bg-grey-9" inset />
-          <q-btn flat round dense icon="bi-bell" />
-          <q-separator vertical dark class="q-mx-sm bg-grey-9" inset />
-          <q-btn flat round class="q-pa-none">
-            <q-avatar size="32px" class="border-grey">
-              <img
-                src="https://cdn.pixabay.com/photo/2015/10/05/22/37/blank-profile-picture-973460_1280.png"
-              />
-            </q-avatar>
-          </q-btn>
-        </div>
-      </q-toolbar>
-    </q-header>
+ <AppHeader/>
     <q-drawer
       side="left"
       flat
@@ -118,10 +53,7 @@
       </div>
     </div>
 
-    <!-- Play button: pinned to the right, never shrinks -->
-    <div class="col-auto wails-nodrag" style="flex-shrink: 0">
-      <q-btn color="primary" icon="play_arrow" flat @click="()=>null" />
-    </div>
+
   </div>
 </div>
         <!-- Center Workspace -->
@@ -164,32 +96,59 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import MainNav from "../components/MainNav.vue";
 import { useAppContextStore } from "../store/appContext";
 import { Events } from "@wailsio/runtime";
 import { useQuasar } from "quasar";
 import { io } from "#/wailsjs/go/models.js";
-
+import AppHeader from "~/components/appHeader.vue";
+import { ListProjects } from "#/bindings/lazy-backend/services/projectsservice";
+import { getRecentProjects } from "~/utils/recentProjects";
 const router = useRouter();
 const route = useRoute();
 const store = useAppContextStore();
 const search = ref("");
 const $q = useQuasar()
-Events.On("plugin:error",({name,reason})=>{
-$q.notify({message:`[devserver] ❌ Plugin ${name}: ${reason}`,type:'negative',color:'red-8',icon:'warning'})
+Events.On("plugin:error", (event) => {
+  const { name, reason } = event.data as { name: string; reason: string };
+  if (name) {
+    store.runningPluginNames = store.runningPluginNames.filter((pluginName) => pluginName !== name);
+  }
+  $q.notify({ message: `[devserver] ❌ Plugin ${name}: ${reason}`, type: "negative", color: "red-8", icon: "warning" });
 })
 
-Events.On("pluginRegistered",({port,plugin}:{port:string,plugin:io.PluginManifestSchema})=>{
- alert(JSON.stringify(plugin))
-  const pluginType = plugin.type == 'database' ?'database' :'api'
-  store.activePlugins[pluginType] = {
-    port,
-    plugin:plugin
+Events.On("plugin:started", (event) => {
+  const name = event.data as string;
+  if (!store.runningPluginNames.includes(name)) {
+    store.runningPluginNames.push(name)
   }
+})
 
+Events.On("plugin:stopped", (event) => {
+  const name = event.data as string;
+  store.runningPluginNames = store.runningPluginNames.filter((pluginName) => pluginName !== name)
+  if (store.activePlugins.api?.name === name) {
+    store.activePlugins.api = null
+  }
+  if (store.activePlugins.database?.name === name) {
+    store.activePlugins.database = null
+  }
+})
 
+Events.On("pluginRegistered", (event) => {
+  const { name, port, plugin } = event.data as {
+    name: string;
+    port: string;
+    plugin: io.PluginManifestSchema;
+  };
+  const pluginType = plugin.type === "database" ? "database" : "api";
+  store.activePlugins[pluginType] = {
+    name,
+    port,
+    plugin,
+  }
 })
 const onTabClick = (tabId: string, path: string) => {
   store.setActiveTab(tabId);
@@ -207,9 +166,30 @@ watch(
   },
   { immediate: true },
 );
+
+onMounted(async () => {
+  if (store.currentProject) return;
+
+  try {
+    const availableProjects = await ListProjects();
+    const recentProject = getRecentProjects().find((name) =>
+      availableProjects?.includes(name),
+    );
+    if (!recentProject) return;
+
+    await store.setCurrentProject(recentProject);
+    await router.push("/");
+  } catch (error) {
+    $q.notify({
+      type: "negative",
+      message: `Could not restore the last project: ${String(error)}`,
+    });
+  }
+});
 </script>
 
 <style lang="scss" scoped>
+
 .bg-dark-page {
   background: #050505;
 }

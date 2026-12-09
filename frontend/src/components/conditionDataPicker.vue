@@ -23,7 +23,7 @@
     <div class="col-4">
       <q-select
         dense
-        v-model="expressionFragment.valueType"
+        v-model="normalizedValueType"
         @update:model-value="
           (v) => {
             console.log(v)
@@ -52,7 +52,7 @@
             ? `write your ${expressionFragment.valueType}`
             : ` filter values in ${expressionFragment?.source}`
         "
-        :hint="`Press enter to save. ${expressionFragment.valueType?.includes('list') ? 'separate values by ,' : ''}`"
+        :hint="`Press enter to save. ${expressionFragment.valueType?.includes('array') ? 'separate values by ,' : ''}`"
       />
     </div>
   </div>
@@ -68,7 +68,7 @@
 <template #option="scope">
 <payload-list-item :payload="scope.opt" @select="()=>{
   const s = scope.opt as Payload
-  expressionFragment.value =  `payload.${s.dataSource}.${s.fieldName}`
+  expressionFragment.value =  `payload.${normalizePayloadDataSource(s.dataSource)}.${s.fieldName}`
   
 
 }" />
@@ -101,8 +101,17 @@ import PayloadListItem from "./payloadListItem.vue";
 import { EndPointInstance } from "~/composable/EndpointBulder";
 import { useInject, useProvide } from "~/composable/useProviderInjector.js";
 import { DependencyMethods } from "~/index";
+import { computed } from "vue";
+import { conditionDataTypes, normalizeDataType } from "~/utils/dataTypes";
+import { normalizePayloadDataSource } from "~/utils/payloadSources";
 
 const props = defineProps<{ expressionFragment: ConditionExpressionPart }>();
+const normalizedValueType = computed({
+  get: () => normalizeDataType(props.expressionFragment.valueType ?? "string"),
+  set: (value: string) => {
+    props.expressionFragment.valueType = normalizeDataType(value) as ConditionExpressionPart["valueType"];
+  },
+});
 const search = ref(
   Array.isArray(props.expressionFragment.value)
     ? props.expressionFragment.value.join(",")
@@ -115,15 +124,7 @@ const getCurrentRoute = useInject("getCurrentRoute");
 const endPointInstance = useInject("endPointContext");
 const getCurrentIndex  =  useInject('getCurrentBlockIndex')
 const currentIndex = getCurrentIndex?.() || -1
-const staticValueDataTypeOptions = [
-          'null',
-          'string',
-          'int',
-          'list',
-          'bool',
-          'list (string)',
-          'list (int)',
-        ]
+const staticValueDataTypeOptions = conditionDataTypes;
 const setOperand = () => {};
 const onEnter = (e: KeyboardEvent) => {
   if (e.key === "Enter") {

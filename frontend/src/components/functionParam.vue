@@ -49,7 +49,7 @@
                     @select="
                       () => {
                         const s = scope.opt as Payload;
-                        param.value.data = `payload.${s.dataSource}.${s.fieldName}`;
+                        param.value.data = `payload.${normalizePayloadDataSource(s.dataSource)}.${s.fieldName}`;
                         param.value.type = s.dataType;
                       }
                     "
@@ -99,6 +99,7 @@ import { AvailableDataSources } from "..";
 import { useEndPointContext } from "~/composable/EndpointBulder";
 import PayloadListItem from "./payloadListItem.vue";
 import { DependencyBlock, Payload } from "~/store/appContext";
+import { normalizePayloadDataSource } from "~/utils/payloadSources";
 
 const props = defineProps<{
   param: DependencyBlock["params"][number];

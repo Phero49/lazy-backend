@@ -4,7 +4,7 @@
       <!-- Header with Comment Style -->
       <div class="row items-center justify-between q-mb-md">
         <div class="text-mono text-comment text-weight-bold tracking-tight">
-          // {{ envType.toUpperCase() }} Configuration
+          # {{ envType.toUpperCase() }} Configuration
         </div>
         <q-btn
           flat
@@ -18,9 +18,8 @@
         </q-btn>
       </div>
 
-      <!-- VS Code Style Assignment -->
-      <div class="row items-center q-mb-xs q-pl-md">
-        <span class="text-mono text-comment q-mr-sm">export </span>
+      <div class="row items-center q-mb-sm q-pl-md text-mono">
+        <span class="text-comment q-mr-sm"># Profile:</span>
         <q-input
           v-model="configName"
           dark
@@ -28,13 +27,9 @@
           borderless
           placeholder="ConnectionName"
           input-class="text-mono text-key text-weight-bold"
-          class="editor-input col-4"
+          class="editor-input col"
         />
-        <span class="text-mono text-punctuation q-ml-sm">=</span>
       </div>
-
-      <!-- JSON Braces Style -->
-      <div class="text-mono text-punctuation text-h6 q-mb-sm">{</div>
 
       <!-- Key-Value List -->
       <q-scroll-area class="q-pr-md" style="height: calc(100vh - 420px)">
@@ -44,13 +39,12 @@
             :key="index"
             class="row items-start q-mb-sm no-wrap group"
           >
-            <!-- Indentation Symbol or Space -->
-            <div class="q-mr-sm text-grey-9 text-mono select-none">
+            <div class="q-mr-sm text-grey-9 text-mono select-none line-number">
               {{ (index + 1).toString().padStart(2, "0") }}
             </div>
 
             <!-- Key Editor -->
-            <div class="col-4">
+            <div class="key-column">
               <q-input
                 v-model="item.key"
                 dark
@@ -62,8 +56,7 @@
               />
             </div>
 
-            <!-- Separator -->
-            <div class="text-mono text-punctuation q-px-sm">:</div>
+            <div class="text-mono text-punctuation q-px-sm">=</div>
 
             <!-- Value Editor -->
             <div class="col">
@@ -93,8 +86,6 @@
         </div>
       </q-scroll-area>
 
-      <div class="text-mono text-punctuation text-h6 q-mt-sm">}</div>
-
       <!-- Footer Actions -->
       <div class="row reverse q-mt-lg">
         <q-btn
@@ -120,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useQuasar } from "quasar";
 import { GetProjectEnv, SaveProjectEnv } from "../../bindings/lazy-backend/services/projectsservice";
@@ -131,10 +122,55 @@ const router = useRouter();
 const $q = useQuasar();
 const store = useAppContextStore();
 
-const envType = ref((route.params.type as string) || "General");
-const configName = ref((route.params.type as string) + " Config");
+const props = defineProps<{
+  type?: string;
+  inDialog?: boolean;
+}>();
+const emit = defineEmits<{ close: [] }>();
+const envType = computed(() => props.type ?? (route.params.type as string) ?? "General");
+const configName = ref("");
 const items = ref<{ key: string; value: string }[]>([]);
 const saving = ref(false);
+
+const defaultItems = (type: string) => {
+  const normalizedType = type.toLowerCase();
+  if (normalizedType === "api keys" || normalizedType === "api key") {
+    return [{ key: "API_KEY", value: '"your_api_key_here"' }];
+  }
+  if (normalizedType === "database") {
+    return [
+      { key: "host", value: '"localhost"' },
+      { key: "port", value: "3306" },
+      { key: "user", value: '"root"' },
+      { key: "password", value: '""' },
+      { key: "database", value: '""' },
+      { key: "timeout", value: "5000" },
+      { key: "ssl", value: "false" },
+    ];
+  }
+  if (normalizedType === "ssh") {
+    return [
+      { key: "host", value: '""' },
+      { key: "port", value: "22" },
+      { key: "user", value: '"root"' },
+      { key: "keyPath", value: '"~/.ssh/id_rsa"' },
+      { key: "passphrase", value: '""' },
+    ];
+  }
+  return [
+    { key: "SERVER_PORT", value: "8080" },
+    { key: "DEBUG_MODE", value: "true" },
+  ];
+};
+
+watch(
+  envType,
+  (type) => {
+    configName.value = `${type} Config`;
+    items.value = defaultItems(type);
+  },
+  { immediate: true },
+);
 
 const addNewKey = () => {
   items.value.push({ key: "NEW_KEY", value: '""' });
@@ -156,7 +192,11 @@ const saveChanges = async () => {
 
   saving.value = true;
   try {
-    const envData = await GetProjectEnv(store.currentProject);
+    const envData = (await GetProjectEnv(store.currentProject)) ?? {
+      database: [],
+      ssh: [],
+      apiKeys: [],
+    };
 
     // Construct the new configuration block
     const configBlock: Record<string, any> = {};
@@ -177,6 +217,7 @@ const saveChanges = async () => {
     if (category === "api key") category = "apiKeys";
     if (category === "database") category = "database";
     if (category === "ssh") category = "ssh";
+    if (category === "other env") category = "other";
 
     if (!envData[category]) envData[category] = [];
 
@@ -192,7 +233,11 @@ const saveChanges = async () => {
       position: "bottom-right",
     });
 
-    router.back();
+    if (props.inDialog) {
+      emit("close");
+    } else {
+      router.back();
+    }
   } catch (error) {
     $q.notify({ type: "negative", message: "Failed to save configuration" });
   } finally {
@@ -201,33 +246,12 @@ const saveChanges = async () => {
 };
 
 const discardChanges = () => {
-  router.back();
-};
-
-onMounted(() => {
-  const type = envType.value.toLowerCase();
-  // Initialize with default values if specific env type
-  if (type === "api keys" || type === "api key") {
-    items.value.push({ key: "API_KEY", value: '"your_api_key_here"' });
-  } else if (type === "database") {
-    items.value.push({ key: "host", value: '"localhost"' });
-    items.value.push({ key: "port", value: "3306" });
-    items.value.push({ key: "user", value: '"root"' });
-    items.value.push({ key: "password", value: '""' });
-    items.value.push({ key: "database", value: '""' });
-    items.value.push({ key: "timeout", value: "5000" });
-    items.value.push({ key: "ssl", value: "false" });
-  } else if (type === "ssh") {
-    items.value.push({ key: "host", value: '""' });
-    items.value.push({ key: "port", value: "22" });
-    items.value.push({ key: "user", value: '"root"' });
-    items.value.push({ key: "keyPath", value: '"~/.ssh/id_rsa"' });
-    items.value.push({ key: "passphrase", value: '""' });
+  if (props.inDialog) {
+    emit("close");
   } else {
-    items.value.push({ key: "SERVER_PORT", value: "8080" });
-    items.value.push({ key: "DEBUG_MODE", value: "true" });
+    router.back();
   }
-});
+};
 </script>
 
 <style lang="scss" scoped>
@@ -254,7 +278,19 @@ onMounted(() => {
 }
 
 .text-punctuation {
-  color: #d4d4d4;
+  color: #dcdcaa;
+}
+
+.line-number {
+  width: 24px;
+  flex: 0 0 24px;
+  text-align: right;
+  opacity: 0.45;
+}
+
+.key-column {
+  width: 35%;
+  flex: 0 0 35%;
 }
 
 .padding-none {

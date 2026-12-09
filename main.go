@@ -55,6 +55,7 @@ func main() {
 	}
 
 	app := application.New(options)
+	projectsService.App = app
 	dependencyService.App = app
 	pluginService.App = app
 	devserver.SetEventEmitter(func(name string, data any) {
@@ -73,6 +74,7 @@ func main() {
 		Title: "lazy-backend",
 		// Window sized to the golden ratio (1000 / 618 ≈ 1.618).
 		Width:  1000,
+		Frameless: true,
 		Height: 618,
 		Mac: application.MacWindow{
 			InvisibleTitleBarHeight: 50,

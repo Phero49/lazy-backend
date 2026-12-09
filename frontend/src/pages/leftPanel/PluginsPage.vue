@@ -24,16 +24,19 @@
       </q-btn>
     </div>
 
-    <!-- Filter Tabs -->
-    <q-select
+    <q-tabs
       v-model="pluginFilter"
-      :options="filterOptions"
-      label="View"
-      filled
       dense
-      class="q-mb-md"
-      @update:model-value="refreshList"
-    />
+      no-caps
+      align="left"
+      class="plugin-tabs q-mb-md"
+      active-color="primary"
+      indicator-color="primary"
+    >
+      <q-tab name="installed" icon="extension" label="Installed" />
+      <q-tab name="active" icon="check_circle" label="Active" />
+      <q-tab name="market" icon="storefront" label="Marketplace" />
+    </q-tabs>
 
     <!-- Loading State -->
     <q-inner-loading :showing="loading">
@@ -63,20 +66,53 @@
         <q-item-section>
           <q-item-label>{{ plugin.name }}</q-item-label>
           <q-item-label caption>{{ plugin.description || 'No description' }}</q-item-label>
+          <q-badge
+            class="q-mt-xs self-start"
+            :color="pluginTypeColor(plugin.name)"
+            :label="pluginTypeLabel(plugin.name)"
+          />
         </q-item-section>
 
         <q-item-section side>
           <div class="column items-end q-gutter-y-xs">
             <q-badge color="grey-7" :label="plugin.version" />
             <q-badge
-              v-if="isActive(plugin.name)"
-              color="positive"
-              label="Active"
+              v-if="isRunning(plugin.name)"
+              color="primary"
+              label="Running"
             />
           </div>
         </q-item-section>
 
         <q-item-section side>
+          <q-btn
+            v-if="pluginFilter === 'installed'"
+            flat
+            dense
+            round
+            icon="delete_outline"
+            color="negative"
+            :disable="isRunning(plugin.name) || processingPluginName !== null"
+            @click.stop="confirmUnregisterPlugin(plugin.name)"
+          >
+            <q-tooltip>
+              {{ isRunning(plugin.name) ? 'Stop the plugin before unregistering' : 'Unregister plugin (keeps files on disk)' }}
+            </q-tooltip>
+          </q-btn>
+          <q-btn
+            v-if="pluginFilter === 'active'"
+            flat
+            dense
+            round
+            :icon="isRunning(plugin.name) ? 'stop' : 'play_arrow'"
+            :color="isRunning(plugin.name) ? 'negative' : 'positive'"
+            :aria-label="isRunning(plugin.name) ? `Stop ${plugin.name}` : `Start ${plugin.name}`"
+            :loading="processingPluginName === plugin.name"
+            :disable="processingPluginName !== null"
+            @click.stop="handleTogglePlugin(plugin.name)"
+          >
+            <q-tooltip>{{ isRunning(plugin.name) ? 'Stop plugin' : 'Start plugin' }}</q-tooltip>
+          </q-btn>
           <q-btn
             v-if="pluginFilter === 'installed' && !isActive(plugin.name)"
             flat dense round icon="add" color="primary"
@@ -108,10 +144,16 @@ import { useQuasar } from 'quasar';
 import {
   LoadLocalPlugin,
   GetPluginsList,
+  GetPlugin,
   GetActivePlugins,
   AddPluginToProject,
   RemovePluginFromProject,
+  UnregisterPlugin,
 } from '#/bindings/lazy-backend/services/pluginservice';
+import {
+  StartPlugin,
+  StopPlugin,
+} from '#/bindings/lazy-backend/dev-server/pluginruntimeservice';
 import type { io } from '#/wailsjs/go/models';
 import { useAppContextStore } from '~/store/appContext';
 
@@ -119,11 +161,12 @@ const $q = useQuasar();
 const appContext = useAppContextStore();
 
 const pluginFilter = ref<'installed' | 'market' | 'active'>('installed');
-const filterOptions = ['installed', 'market', 'active'];
 
 const loading = ref(false);
+const processingPluginName = ref<string | null>(null);
 const installedPlugins = ref<io.PluginItem[]>([]);
 const activePluginNames = ref<Set<string>>(new Set());
+const pluginTypes = ref<Record<string, string>>({});
 
 const project = computed(() => appContext.currentProject);
 
@@ -145,6 +188,24 @@ function isActive(pluginName: string): boolean {
   return activePluginNames.value.has(pluginName);
 }
 
+function isRunning(pluginName: string): boolean {
+  return appContext.runningPluginNames.includes(pluginName);
+}
+
+function pluginTypeLabel(pluginName: string): string {
+  const type = pluginTypes.value[pluginName];
+  if (type === 'database') return 'Database';
+  if (type === 'api') return 'API';
+  return type ? `Other: ${type}` : 'Type unavailable';
+}
+
+function pluginTypeColor(pluginName: string): string {
+  const type = pluginTypes.value[pluginName];
+  if (type === 'database') return 'teal';
+  if (type === 'api') return 'indigo';
+  return 'grey-7';
+}
+
 async function refreshList() {
   loading.value = true;
   try {
@@ -154,6 +215,24 @@ async function refreshList() {
     ]);
     installedPlugins.value = plugins ?? [];
     activePluginNames.value = new Set((active ?? []).map((p) => p.name));
+    const typeEntries = await Promise.all(
+      installedPlugins.value.map(async (plugin) => {
+        try {
+          const details = await GetPlugin(plugin.name);
+          if (!details) {
+            throw new Error('plugin details were not returned');
+          }
+          return [plugin.name, details.manifest.type] as const;
+        } catch (error) {
+          $q.notify({
+            type: 'warning',
+            message: `Could not read the type for ${plugin.name}: ${String(error)}`,
+          });
+          return [plugin.name, ''] as const;
+        }
+      }),
+    );
+    pluginTypes.value = Object.fromEntries(typeEntries);
   } catch (err) {
     $q.notify({ type: 'negative', message: String(err) });
   } finally {
@@ -198,5 +277,64 @@ async function handleRemoveFromProject(pluginName: string) {
   }
 }
 
+function confirmUnregisterPlugin(pluginName: string) {
+  $q.dialog({
+    title: 'Unregister plugin',
+    message: `Remove ${pluginName} from the installed plugin list? Its files will remain on disk.`,
+    cancel: true,
+    persistent: true,
+    dark: true,
+    ok: { label: 'Unregister', color: 'negative' },
+  }).onOk(() => {
+    void handleUnregisterPlugin(pluginName);
+  });
+}
+
+async function handleUnregisterPlugin(pluginName: string) {
+  if (processingPluginName.value) return;
+
+  processingPluginName.value = pluginName;
+  try {
+    await UnregisterPlugin(pluginName);
+    $q.notify({ type: 'positive', message: `${pluginName} unregistered. Its files were kept.` });
+    await refreshList();
+  } catch (err) {
+    $q.notify({ type: 'negative', message: `Could not unregister ${pluginName}: ${String(err)}` });
+  } finally {
+    processingPluginName.value = null;
+  }
+}
+
+async function handleTogglePlugin(pluginName: string) {
+  if (!project.value || processingPluginName.value) return;
+
+  const shouldStop = isRunning(pluginName);
+  processingPluginName.value = pluginName;
+  try {
+    if (shouldStop) {
+      await StopPlugin(pluginName);
+      appContext.runningPluginNames = appContext.runningPluginNames.filter((name) => name !== pluginName);
+      $q.notify({ type: 'info', message: `${pluginName} stopped` });
+    } else {
+      await StartPlugin(project.value, pluginName);
+      if (!isRunning(pluginName)) {
+        appContext.runningPluginNames.push(pluginName);
+      }
+      $q.notify({ type: 'positive', message: `${pluginName} started` });
+    }
+  } catch (err) {
+    const action = shouldStop ? 'stop' : 'start';
+    $q.notify({ type: 'negative', message: `Could not ${action} ${pluginName}: ${String(err)}` });
+  } finally {
+    processingPluginName.value = null;
+  }
+}
+
 onMounted(refreshList);
 </script>
+
+<style scoped>
+.plugin-tabs {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+</style>

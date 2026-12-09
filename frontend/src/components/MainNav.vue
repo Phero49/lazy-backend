@@ -4,17 +4,16 @@
       class="col-auto column full-height items-center q-py-md bg-dark-soft border-right"
     >
       <!-- Main Navigation Items -->
-      <div class="column items-center q-gutter-y-sm full-width">
+      <div class="column q-px-sm items-center q-gutter-y-sm full-width">
         <q-btn
           v-for="item in navItems"
           :key="item.label"
-          flat
-          round
+          :flat="store.activeLeftPanel !== item.to"
+          :color="store.activeLeftPanel !== item.to?'grey-7':'grey-8'"
+          padding="5px"
           :disable="store.currentProject == null"
-          dense
           :icon="item.icon"
           @click="store.activeLeftPanel = item.to"
-          class="nav-btn transition-base"
           active-class="active-nav-btn"
         >
           <q-tooltip
@@ -59,7 +58,7 @@
         style="height: calc(100% - 90px); overflow-x: hidden"
       >
         <component
-          :is="sidePanels[store.activeLeftPanel as keyof c]"
+          :is="sidePanels[store.activeLeftPanel as keyof c] || ProjectsPage"
         ></component>
       </q-scroll-area>
       <div v-else class="text-center text-subtitle1 q-py-xl">
@@ -76,29 +75,18 @@ import { useAppContextStore } from "../store/appContext";
 import ProjectsPage from "../pages/leftPanel/ProjectsPage.vue";
 import DatabaseTablesPage from "../pages/leftPanel/DatabaseTablesPage.vue";
 import EndpointsPage from "../pages/leftPanel/EndpointsPage.vue";
-import PluginsPage from "../pages/leftPanel/PluginsPage.vue";
-import ProjectEnvPage from "../pages/leftPanel/ProjectEnvPage.vue";
-import Dependencies from "../pages/leftPanel/Dependencies.vue";
 
 const route = useRoute();
 const store = useAppContextStore();
 
 const navItems = [
-  { icon: "bi-git", label: "changes", to: "changes" },
   { icon: "bi-table", label: "tables", to: "tables" },
   { icon: "bi-diagram-3", label: "api Endpoints", to: "api" },
-  { icon: "bi-plugin", label: "Plugins", to: "plugins" },
-  { icon: "bi-layers", label: "Dependencies", to: "dependencies" },
-  { icon: "bi-code", label: "Env", to: "env" },
 ];
 
 const sidePanels = {
-  changes: ProjectsPage,
   tables: DatabaseTablesPage,
   api: EndpointsPage,
-  plugins: PluginsPage,
-  env: ProjectEnvPage,
-  dependencies: Dependencies,
 };
 type c = typeof sidePanels;
 // Sync current route to store

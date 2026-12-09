@@ -32,12 +32,17 @@ type Stack struct {
 type EndPointData struct {
 	Method string `json:"method"`
 	Route  string `json:"route"`
+	URL    string `json:"url"`
 }
 
 type DatabaseEndPoints struct {
-	Attributes     EndPointData `json:"attributes"`
-	ImportDatabase EndPointData `json:"import-database"`
-	Compile        EndPointData `json:"compile"`
+	Attributes      EndPointData `json:"attributes"`
+	ImportDatabase  EndPointData `json:"import-database"`
+	CreateProject   EndPointData `json:"create-project"`
+	Compile         EndPointData `json:"compile"`
+	CompileProject  EndPointData `json:"compile-project"`
+	CompileEndPoint EndPointData `json:"compile-end-point"`
+	RunProject      EndPointData `json:"run-project"`
 }
 
 // PluginItem represents the data stored in the global plugins list
@@ -213,6 +218,52 @@ func (*PluginService) DeletePlugin(pluginName string) error {
 		return fmt.Errorf("failed to marshal updated plugins list: %w", err)
 	}
 
+	if err := os.WriteFile(pluginsFilePath, output, 0644); err != nil {
+		return fmt.Errorf("failed to write updated plugins list: %w", err)
+	}
+
+	return nil
+}
+
+// UnregisterPlugin removes a plugin from plugins.json without deleting its files.
+func (*PluginService) UnregisterPlugin(pluginName string) error {
+	if pluginName == "" {
+		return fmt.Errorf("plugin name cannot be empty")
+	}
+
+	pluginsFilePath := path.Join(APP_FOLDER, "plugins.json")
+	existingData, err := os.ReadFile(pluginsFilePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("plugins list not found at %s", pluginsFilePath)
+		}
+		return fmt.Errorf("failed to read plugins list: %w", err)
+	}
+
+	var plugins []PluginItem
+	if len(existingData) > 0 {
+		if err := json.Unmarshal(existingData, &plugins); err != nil {
+			return fmt.Errorf("failed to parse existing plugins list: %w", err)
+		}
+	}
+
+	filtered := make([]PluginItem, 0, len(plugins))
+	found := false
+	for _, plugin := range plugins {
+		if plugin.Name == pluginName {
+			found = true
+			continue
+		}
+		filtered = append(filtered, plugin)
+	}
+	if !found {
+		return fmt.Errorf("plugin '%s' not found in plugins list", pluginName)
+	}
+
+	output, err := json.MarshalIndent(filtered, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to marshal updated plugins list: %w", err)
+	}
 	if err := os.WriteFile(pluginsFilePath, output, 0644); err != nil {
 		return fmt.Errorf("failed to write updated plugins list: %w", err)
 	}

@@ -17,6 +17,7 @@ export namespace io {
 	export class EndPointData {
 	    method: string;
 	    route: string;
+	    url: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new EndPointData(source);
@@ -26,12 +27,17 @@ export namespace io {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.method = source["method"];
 	        this.route = source["route"];
+	        this.url = source["url"];
 	    }
 	}
 	export class DatabaseEndPoints {
 	    attributes: EndPointData;
 	    "import-database": EndPointData;
+	    "create-project": EndPointData;
 	    compile: EndPointData;
+	    "compile-project": EndPointData;
+	    "compile-end-point": EndPointData;
+	    "run-project": EndPointData;
 	
 	    static createFrom(source: any = {}) {
 	        return new DatabaseEndPoints(source);
@@ -41,7 +47,11 @@ export namespace io {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.attributes = this.convertValues(source["attributes"], EndPointData);
 	        this["import-database"] = this.convertValues(source["import-database"], EndPointData);
+	        this["create-project"] = this.convertValues(source["create-project"], EndPointData);
 	        this.compile = this.convertValues(source["compile"], EndPointData);
+	        this["compile-project"] = this.convertValues(source["compile-project"], EndPointData);
+	        this["compile-end-point"] = this.convertValues(source["compile-end-point"], EndPointData);
+	        this["run-project"] = this.convertValues(source["run-project"], EndPointData);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -590,4 +600,3 @@ export namespace io {
 	
 
 }
-

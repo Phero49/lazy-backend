@@ -71,3 +71,10 @@ export function LoadLocalPlugin(): $CancellablePromise<void> {
 export function RemovePluginFromProject(projectName: string, pluginName: string): $CancellablePromise<void> {
     return $Call.ByID(1234474785, projectName, pluginName);
 }
+
+/**
+ * UnregisterPlugin removes a plugin from plugins.json without deleting its files.
+ */
+export function UnregisterPlugin(pluginName: string): $CancellablePromise<void> {
+    return $Call.ByID(3464858018, pluginName);
+}

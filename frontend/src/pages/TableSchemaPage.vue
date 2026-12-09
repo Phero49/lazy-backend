@@ -64,12 +64,10 @@ import {
   ref,
   onMounted,
   watch,
-  toRaw,
   onActivated,
   nextTick,
 } from "vue";
 import { useRoute } from "vue-router";
-import { SaveProjectSchema } from "../../bindings/lazy-backend/services/projectsservice";
 import { useAppContextStore } from "../store/appContext";
 import { useQuasar } from "quasar";
 import { io } from "../../wailsjs/go/models";
@@ -192,6 +190,7 @@ async function loadTableSchema() {
     foreignKeys.value = table?.ForeignKeys || [];
     tableIndexes.value = table?.indexes || [];
     entity.value = table;
+    store.initializeTabHistory(store.activeTab?.path ?? "");
 
     fields.value = entity.value?.fields.map(
       (v: {
@@ -305,10 +304,7 @@ async function saveForeignKeys() {
     console.log(entity.value?.ForeignKeys, "this is what is being saved");
     schemaEntity.ForeignKeys = entity.value?.ForeignKeys || [];
 
-    const res = await SaveProjectSchema(
-      store.currentProject || "",
-      toRaw(store.databaseSchemas),
-    );
+    const res = await store.saveDatabaseSchema();
     if (res.success) {
       $q.notify({
         color: "green-8",
@@ -345,10 +341,7 @@ async function saveSchema() {
       schema.schema.entities[entityIndex] = entity.value;
     }
 
-    const res = await SaveProjectSchema(
-      store.currentProject,
-      store.databaseSchemas,
-    );
+    const res = await store.saveDatabaseSchema();
     if (res.success) {
       $q.notify({
         color: "green-8",

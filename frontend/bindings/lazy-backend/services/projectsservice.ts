@@ -12,8 +12,8 @@ import * as $models from "./models.js";
 /**
  * CreateNewProject creates a new project directory with default config files
  */
-export function CreateNewProject(name: string): $CancellablePromise<$models.ProjectResponse> {
-    return $Call.ByID(248776841, name);
+export function CreateNewProject(name: string, outputPath: string): $CancellablePromise<$models.ProjectResponse> {
+    return $Call.ByID(248776841, name, outputPath);
 }
 
 /**
@@ -34,6 +34,10 @@ export function GetProjectEnv(projectName: string): $CancellablePromise<{ [_ in 
     return $Call.ByID(3802507038, projectName);
 }
 
+export function GetProjectOutputPath(projectName: string): $CancellablePromise<string> {
+    return $Call.ByID(875134605, projectName);
+}
+
 /**
  * GetProjectSchema reads the schema.json for a given project
  */
@@ -46,6 +50,14 @@ export function GetProjectSchema(projectName: string): $CancellablePromise<{ [_ 
  */
 export function ListProjects(): $CancellablePromise<string[] | null> {
     return $Call.ByID(1394779384);
+}
+
+/**
+ * OpenCompiledProject opens the generated project directory in the system file manager.
+ * It returns false when the generated directory has not been created yet.
+ */
+export function OpenCompiledProject(projectName: string): $CancellablePromise<boolean> {
+    return $Call.ByID(3638778826, projectName);
 }
 
 /**
@@ -71,4 +83,8 @@ export function SaveProjectEnv(projectName: string, envData: { [_ in string]?: a
  */
 export function SaveProjectSchema(projectName: string, schema: { [_ in string]?: $models.IntermediateSchema } | null): $CancellablePromise<$models.ProjectResult> {
     return $Call.ByID(4097884163, projectName, schema);
+}
+
+export function SelectProjectOutputPath(): $CancellablePromise<string> {
+    return $Call.ByID(3604271401);
 }

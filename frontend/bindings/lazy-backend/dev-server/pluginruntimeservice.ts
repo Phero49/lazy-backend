@@ -6,6 +6,13 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
 
 /**
+ * StartPlugin launches one plugin that is active in the specified project.
+ */
+export function StartPlugin(project: string, pluginName: string): $CancellablePromise<void> {
+    return $Call.ByID(3964473353, project, pluginName);
+}
+
+/**
  * StartProjectDependencies launches all active plugins for a project,
  * waits for each to register within the timeout, and emits Wails events.
  */
@@ -19,4 +26,11 @@ export function StartProjectDependencies(project: string): $CancellablePromise<v
  */
 export function StopAllPlugins(): $CancellablePromise<void> {
     return $Call.ByID(1298569547);
+}
+
+/**
+ * StopPlugin stops one running plugin process.
+ */
+export function StopPlugin(pluginName: string): $CancellablePromise<void> {
+    return $Call.ByID(760617633, pluginName);
 }

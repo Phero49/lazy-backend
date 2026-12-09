@@ -11,12 +11,17 @@ import {
   SaveApiSchema,
   SaveProjectSchema,
 } from "../../bindings/lazy-backend/services/projectsservice";
+import {
+  StartProjectDependencies,
+  StopAllPlugins,
+} from "../../bindings/lazy-backend/dev-server/pluginruntimeservice";
 
 import { LocationQuery, useRouter } from "vue-router";
 import { nextTick, toRaw } from "vue";
 import router from "../routes";
 import { ApiResponse, Condition } from "..";
 import { DatabaseAttribute } from "~/index";
+import type { PayloadDataSource } from "~/utils/payloadSources";
 /**
  * A single tab open in the workspace shell.
  * These tabs represent the currently opened project, route, or database views.
@@ -64,14 +69,7 @@ export type HTTPMethods =
  */
 export type Payload = {
   /** Where the value comes from in the request pipeline. */
-  dataSource:
-    | "body"
-    | "form"
-    | "param"
-    | "query"
-    | "header"
-    | "injected values"
-    | "-";
+  dataSource: PayloadDataSource;
   /** Field name in the payload or database model. */
   fieldName: string;
   /** Runtime type the field should be treated as. */
@@ -115,8 +113,16 @@ export interface DatabaseQuery {
       }[];
     }[];
   }[];
+  /** Column values supplied by the request payload or a static value for writes. */
+  values?: DatabaseValue[];
   /** Filter conditions applied to the query. */
   where: Condition[];
+}
+
+export interface DatabaseValue {
+  column: string;
+  source: "payload" | "static";
+  value: string;
 }
 
 /**
@@ -161,13 +167,16 @@ export interface ConditionExpressionPart {
   valueType?:
     | "null"
     | "string"
-    | "int"
-    | "list"
-    | "bool"
-    | "map"
+    | "integer"
+    | "float"
+    | "array"
+    | "boolean"
+    | "object"
     | "any"
-    | "list (string)"
-    | "list (int)";
+    | "array<string>"
+    | "array<integer>"
+    | "array<float>"
+    | "array<boolean>";
 }
 
 export type OperationBlockData =
@@ -322,6 +331,114 @@ export function ensureNestedEndpoint(
   return current;
 }
 
+function isHistoryTab(tab: WorkspaceTab): boolean {
+  return tab.path.startsWith("/api/") || tab.path.startsWith("/database/schema/");
+}
+
+function findApiRouteLocation(
+  children: (Routes | EndPointList)[],
+  routePath: string,
+): { siblings: (Routes | EndPointList)[]; index: number } | null {
+  const expectedPath = routePath.replace(/^\/api\//, "").replace(/^\/+|\/+$/g, "");
+
+  for (let index = 0; index < children.length; index += 1) {
+    const child = children[index];
+    if ("path" in child) {
+      const childPath = child.path.replace(/^\/api\//, "").replace(/^\/+|\/+$/g, "");
+      if (childPath === expectedPath) {
+        return { siblings: children, index };
+      }
+    } else {
+      const match = findApiRouteLocation(child.children, routePath);
+      if (match) {
+        return match;
+      }
+    }
+  }
+
+  return null;
+}
+
+function getDatabaseTabResource(path: string) {
+  const match = path.match(/^\/database\/schema\/([^/]+)\/(.+)$/);
+  if (!match) {
+    return null;
+  }
+
+  try {
+    return {
+      connectionName: decodeURIComponent(match[1]),
+      tableName: decodeURIComponent(match[2]),
+    };
+  } catch {
+    return { connectionName: match[1], tableName: match[2] };
+  }
+}
+
+function getTabResourceSnapshot(
+  tab: WorkspaceTab,
+  apiSchema: EndPointList[],
+  databaseSchemas: Record<string, io.IntermediateSchema>,
+): string | null {
+  if (tab.path.startsWith("/api/")) {
+    const location = findApiRouteLocation(apiSchema, tab.path);
+    return location ? JSON.stringify(location.siblings[location.index]) : null;
+  }
+
+  const resource = getDatabaseTabResource(tab.path);
+  if (!resource) {
+    return null;
+  }
+  const entity = databaseSchemas[resource.connectionName]?.schema?.entities?.find(
+    (candidate) => candidate.name === resource.tableName,
+  );
+  return entity ? JSON.stringify(entity) : null;
+}
+
+function restoreObject<T extends object>(target: T, source: T) {
+  Object.keys(target).forEach((key) => {
+    delete (target as Record<string, unknown>)[key];
+  });
+  Object.assign(target, source);
+}
+
+function applyTabResourceSnapshot(
+  tab: WorkspaceTab,
+  snapshot: string,
+  apiSchema: EndPointList[],
+  databaseSchemas: Record<string, io.IntermediateSchema>,
+): boolean {
+  const value = JSON.parse(snapshot) as Routes | io.Entity;
+
+  if (tab.path.startsWith("/api/")) {
+    const location = findApiRouteLocation(apiSchema, tab.path);
+    if (!location) {
+      return false;
+    }
+    restoreObject(location.siblings[location.index], value as Routes);
+    return true;
+  }
+
+  const resource = getDatabaseTabResource(tab.path);
+  const entities = resource
+    ? databaseSchemas[resource.connectionName]?.schema?.entities
+    : undefined;
+  const entityIndex = entities?.findIndex(
+    (candidate) => candidate.name === resource?.tableName,
+  ) ?? -1;
+  if (!entities || entityIndex < 0) {
+    return false;
+  }
+  restoreObject(entities[entityIndex], value as io.Entity);
+  return true;
+}
+
+function toServiceDatabaseSchemas(
+  schemas: Record<string, io.IntermediateSchema>,
+): NonNullable<Parameters<typeof SaveProjectSchema>[1]> {
+  return schemas as unknown as NonNullable<Parameters<typeof SaveProjectSchema>[1]>;
+}
+
 /**
  * Join metadata used to combine tables in a database query.
  */
@@ -355,10 +472,13 @@ export interface Join {
 export const useAppContextStore = defineStore("appContext", {
   state: () => ({
     currentProject: null as string | null,
+    tabUndoStacks: {} as Record<string, string[]>,
+    tabRedoStacks: {} as Record<string, string[]>,
+    tabHistorySnapshots: {} as Record<string, string>,
     currentRoute: "/",
     isInspectorOpen: true,
     isExplorerOpen: true,
-    activeLeftPanel: "projects",
+    activeLeftPanel: "tables",
     openedTabs: [] as WorkspaceTab[],
     activeTabId: null as string | null,
     activeConnectionName: null as string | null,
@@ -368,15 +488,25 @@ export const useAppContextStore = defineStore("appContext", {
     projectDependencies: [] as io.Dependence[],
     tabState: {} as Record<string, any>,
     activePlugins: {
-      api: null as { port: string; plugin: io.PluginManifestSchema } | null,
+      api: null as { name: string; port: string; plugin: io.PluginManifestSchema } | null,
       database: null as {
+        name: string;
         port: string;
         plugin: io.PluginManifestSchema;
       } | null,
     },
+    runningPluginNames: [] as string[],
     databaseAttributes: [] as DatabaseAttribute[],
   }),
   getters: {
+    canUndoActiveTab: (state) => {
+      const tab = state.openedTabs.find((item) => item.id === state.activeTabId);
+      return !!tab && isHistoryTab(tab) && (state.tabUndoStacks[tab.path]?.length ?? 0) > 0;
+    },
+    canRedoActiveTab: (state) => {
+      const tab = state.openedTabs.find((item) => item.id === state.activeTabId);
+      return !!tab && isHistoryTab(tab) && (state.tabRedoStacks[tab.path]?.length ?? 0) > 0;
+    },
     activeTab: (state) =>
       state.openedTabs.find((tab) => tab.id === state.activeTabId) || null,
     activeSchema: (state) =>
@@ -440,17 +570,40 @@ export const useAppContextStore = defineStore("appContext", {
           relationships: [],
         } as unknown as io.Schema,
       } as io.IntermediateSchema;
-      SaveProjectSchema(this.currentProject!, this.databaseSchemas);
+      SaveProjectSchema(
+        this.currentProject!,
+        toServiceDatabaseSchemas(this.databaseSchemas),
+      );
     },
 
     async getProjectSchema() {
       if (this.currentProject) {
-        this.databaseSchemas = await GetProjectSchema(this.currentProject);
+        this.databaseSchemas = ((await GetProjectSchema(this.currentProject)) ??
+          {}) as unknown as Record<string, io.IntermediateSchema>;
       }
     },
-    setCurrentProject(projectName: string | null) {
+    async setCurrentProject(projectName: string | null) {
+      if (this.currentProject === projectName) {
+        return;
+      }
+
+      await StopAllPlugins();
+      this.runningPluginNames = [];
+      this.activePlugins.api = null;
+      this.activePlugins.database = null;
       this.currentProject = projectName;
-      this.getProjectSchema();
+      this.activeConnectionName = null;
+      this.databaseSchemas = {};
+      this.apiSchema = [];
+      this.tabUndoStacks = {};
+      this.tabRedoStacks = {};
+      this.tabHistorySnapshots = {};
+
+      if (projectName) {
+        await Promise.all([this.getProjectSchema(), this.getApiSchema()]);
+        this.openedTabs.forEach((tab) => this.initializeTabHistory(tab.path));
+        await StartProjectDependencies(projectName);
+      }
     },
     setCurrentRoute(route: string) {
       this.currentRoute = route;
@@ -495,6 +648,7 @@ export const useAppContextStore = defineStore("appContext", {
       if (state) {
         this.tabState[path] = state;
       }
+      this.initializeTabHistory(path);
 
       //
     },
@@ -503,6 +657,12 @@ export const useAppContextStore = defineStore("appContext", {
       if (tab) {
         tab.label = newTab.label;
         tab.path = newTab.path;
+        this.tabUndoStacks[newTab.path] = this.tabUndoStacks[path] ?? [];
+        this.tabRedoStacks[newTab.path] = this.tabRedoStacks[path] ?? [];
+        this.tabHistorySnapshots[newTab.path] = this.tabHistorySnapshots[path] ?? "";
+        delete this.tabUndoStacks[path];
+        delete this.tabRedoStacks[path];
+        delete this.tabHistorySnapshots[path];
       }
     },
     getTabByPath(path: string) {
@@ -514,6 +674,9 @@ export const useAppContextStore = defineStore("appContext", {
       if (index !== -1) {
         const closedTab = this.openedTabs.splice(index, 1);
         delete this.tabState[closedTab[0].path];
+        delete this.tabUndoStacks[closedTab[0].path];
+        delete this.tabRedoStacks[closedTab[0].path];
+        delete this.tabHistorySnapshots[closedTab[0].path];
         if (this.activeTabId === tabId) {
           if (this.openedTabs.length > 0) {
             // Select the neighboring tab
@@ -536,16 +699,142 @@ export const useAppContextStore = defineStore("appContext", {
     setDatabaseSchema(connectionName: string, schema: io.IntermediateSchema) {
       this.databaseSchemas[connectionName] = schema;
     },
+    initializeTabHistory(path: string) {
+      const tab = this.openedTabs.find((item) => item.path === path);
+      if (!tab || !isHistoryTab(tab) || this.tabHistorySnapshots[path] !== undefined) {
+        return;
+      }
+      const snapshot = getTabResourceSnapshot(tab, this.apiSchema, this.databaseSchemas);
+      if (snapshot !== null) {
+        this.tabHistorySnapshots[path] = snapshot;
+        this.tabUndoStacks[path] = [];
+        this.tabRedoStacks[path] = [];
+      }
+    },
+    recordTabHistory(path: string, snapshot: string) {
+      const previousSnapshot = this.tabHistorySnapshots[path];
+      if (previousSnapshot !== undefined && snapshot !== previousSnapshot) {
+        const undoStack = (this.tabUndoStacks[path] ??= []);
+        undoStack.push(previousSnapshot);
+        if (undoStack.length > 100) {
+          undoStack.shift();
+        }
+        this.tabRedoStacks[path] = [];
+      }
+      this.tabHistorySnapshots[path] = snapshot;
+    },
     saveApi() {
-      SaveApiSchema(
-        JSON.stringify(toRaw(this.apiSchema)),
-        this.currentProject!,
+      if (!this.currentProject) {
+        return;
+      }
+
+      const tab = this.openedTabs.find((item) => item.id === this.activeTabId);
+      if (tab?.path.startsWith("/api/")) {
+        const snapshot = getTabResourceSnapshot(tab, this.apiSchema, this.databaseSchemas);
+        if (snapshot !== null) {
+          this.recordTabHistory(tab.path, snapshot);
+        }
+      }
+      SaveApiSchema(JSON.stringify(toRaw(this.apiSchema)), this.currentProject).catch((error) => {
+        console.error("Failed to save API schema:", error);
+      });
+    },
+
+    async saveDatabaseSchema() {
+      if (!this.currentProject) {
+        return { success: false, message: "No project is selected" };
+      }
+
+      const tab = this.openedTabs.find((item) => item.id === this.activeTabId);
+      const result = await SaveProjectSchema(
+        this.currentProject,
+        toServiceDatabaseSchemas(this.databaseSchemas),
       );
+      if (result.success && tab?.path.startsWith("/database/schema/")) {
+        const snapshot = getTabResourceSnapshot(tab, this.apiSchema, this.databaseSchemas);
+        if (snapshot !== null) {
+          this.recordTabHistory(tab.path, snapshot);
+        }
+      }
+      return result;
+    },
+
+    async undoActiveTab() {
+      if (!this.currentProject) {
+        return;
+      }
+      const tab = this.openedTabs.find((item) => item.id === this.activeTabId);
+      if (!tab || !isHistoryTab(tab)) {
+        return;
+      }
+
+      const undoStack = this.tabUndoStacks[tab.path];
+      const previousSnapshot = undoStack?.[undoStack.length - 1];
+      const currentSnapshot = getTabResourceSnapshot(tab, this.apiSchema, this.databaseSchemas);
+      if (!previousSnapshot || currentSnapshot === null) {
+        return;
+      }
+
+      if (!applyTabResourceSnapshot(tab, previousSnapshot, this.apiSchema, this.databaseSchemas)) {
+        return;
+      }
+      const saveResult = tab.path.startsWith("/api/")
+        ? await SaveApiSchema(JSON.stringify(toRaw(this.apiSchema)), this.currentProject)
+        : await SaveProjectSchema(
+            this.currentProject,
+            toServiceDatabaseSchemas(this.databaseSchemas),
+          );
+      if (saveResult && "success" in saveResult && !saveResult.success) {
+        applyTabResourceSnapshot(tab, currentSnapshot, this.apiSchema, this.databaseSchemas);
+        throw new Error(saveResult.message);
+      }
+      undoStack.pop();
+      (this.tabRedoStacks[tab.path] ??= []).push(currentSnapshot);
+      this.tabHistorySnapshots[tab.path] = previousSnapshot;
+    },
+
+    async redoActiveTab() {
+      if (!this.currentProject) {
+        return;
+      }
+      const tab = this.openedTabs.find((item) => item.id === this.activeTabId);
+      if (!tab || !isHistoryTab(tab)) {
+        return;
+      }
+
+      const redoStack = this.tabRedoStacks[tab.path];
+      const nextSnapshot = redoStack?.[redoStack.length - 1];
+      const currentSnapshot = getTabResourceSnapshot(tab, this.apiSchema, this.databaseSchemas);
+      if (!nextSnapshot || currentSnapshot === null) {
+        return;
+      }
+
+      if (!applyTabResourceSnapshot(tab, nextSnapshot, this.apiSchema, this.databaseSchemas)) {
+        return;
+      }
+      const saveResult = tab.path.startsWith("/api/")
+        ? await SaveApiSchema(JSON.stringify(toRaw(this.apiSchema)), this.currentProject)
+        : await SaveProjectSchema(
+            this.currentProject,
+            toServiceDatabaseSchemas(this.databaseSchemas),
+          );
+      if (saveResult && "success" in saveResult && !saveResult.success) {
+        applyTabResourceSnapshot(tab, currentSnapshot, this.apiSchema, this.databaseSchemas);
+        throw new Error(saveResult.message);
+      }
+      redoStack.pop();
+      (this.tabUndoStacks[tab.path] ??= []).push(currentSnapshot);
+      this.tabHistorySnapshots[tab.path] = nextSnapshot;
     },
 
     async getApiSchema() {
-      const api = await GetApiSchema(this.currentProject!);
-      this.apiSchema = api;
+      if (!this.currentProject) {
+        this.apiSchema = [];
+        return;
+      }
+      const api = await GetApiSchema(this.currentProject);
+      const loadedSchema = (api ?? []) as EndPointList[];
+      this.apiSchema = loadedSchema;
     },
     getEndPoint(levels: number[]): EndPointList | null {
       let data: EndPointList | null = null;

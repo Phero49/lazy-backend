@@ -2,13 +2,22 @@ package services
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-type ProjectsService struct{}
+type ProjectsService struct {
+	App *application.App
+}
 
 // ProjectResponse represents the result of a project creation operation
 type ProjectResponse struct {
@@ -35,8 +44,29 @@ func GetProjectDir() (string, error) {
 	return p, nil
 }
 
+func (s *ProjectsService) SelectProjectOutputPath() (string, error) {
+	return openDirectoryDialog(s.App, "Select compiled project destination")
+}
+
 // CreateNewProject creates a new project directory with default config files
-func (*ProjectsService) CreateNewProject(name string) ProjectResponse {
+func (*ProjectsService) CreateNewProject(name, outputPath string) ProjectResponse {
+	outputPath = strings.TrimSpace(outputPath)
+	if outputPath == "" {
+		return ProjectResponse{Created: false, Message: "compiled project destination is required"}
+	}
+
+	absoluteOutputPath, err := filepath.Abs(outputPath)
+	if err != nil {
+		return ProjectResponse{Created: false, Message: err.Error()}
+	}
+	outputInfo, err := os.Stat(absoluteOutputPath)
+	if err != nil {
+		return ProjectResponse{Created: false, Message: fmt.Sprintf("invalid compiled project destination: %v", err)}
+	}
+	if !outputInfo.IsDir() {
+		return ProjectResponse{Created: false, Message: "compiled project destination must be a directory"}
+	}
+
 	projectRootDir, err := GetProjectDir()
 	if err != nil {
 		return ProjectResponse{Created: false, Message: err.Error()}
@@ -69,6 +99,14 @@ func (*ProjectsService) CreateNewProject(name string) ProjectResponse {
 	// Create schema.json
 	err = os.WriteFile(filepath.Join(newProjectPath, "schema.json"), []byte("{}"), 0644)
 	if err != nil {
+		return ProjectResponse{Created: false, Message: err.Error()}
+	}
+
+	projectMetadata, err := json.MarshalIndent(map[string]string{"outputPath": absoluteOutputPath}, "", "  ")
+	if err != nil {
+		return ProjectResponse{Created: false, Message: err.Error()}
+	}
+	if err := os.WriteFile(filepath.Join(newProjectPath, "project.json"), projectMetadata, 0644); err != nil {
 		return ProjectResponse{Created: false, Message: err.Error()}
 	}
 
@@ -120,6 +158,79 @@ func (*ProjectsService) RenameProject(oldName string, newName string) ProjectRes
 	}
 
 	return ProjectResult{Success: true, Message: "Project renamed successfully"}
+}
+
+func (*ProjectsService) GetProjectOutputPath(projectName string) (string, error) {
+	projectRootDir, err := GetProjectDir()
+	if err != nil {
+		return "", err
+	}
+
+	metadataPath := filepath.Join(projectRootDir, projectName, "project.json")
+	data, err := os.ReadFile(metadataPath)
+	if err != nil {
+		return "", fmt.Errorf("read project metadata: %w", err)
+	}
+
+	var metadata struct {
+		OutputPath string `json:"outputPath"`
+	}
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		return "", fmt.Errorf("parse project metadata: %w", err)
+	}
+	if strings.TrimSpace(metadata.OutputPath) == "" {
+		return "", fmt.Errorf("project %q has no compiled project destination", projectName)
+	}
+
+	return metadata.OutputPath, nil
+}
+
+// OpenCompiledProject opens the generated project directory in the system file manager.
+// It returns false when the generated directory has not been created yet.
+func (s *ProjectsService) OpenCompiledProject(projectName string) (bool, error) {
+	if projectName == "" || projectName == "." || projectName == ".." ||
+		strings.ContainsAny(projectName, `/\`) || filepath.Base(projectName) != projectName {
+		return false, fmt.Errorf("invalid project name %q", projectName)
+	}
+
+	outputPath, err := s.GetProjectOutputPath(projectName)
+	if err != nil {
+		return false, err
+	}
+	projectPath := filepath.Join(outputPath, projectName)
+	info, err := os.Stat(projectPath)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check compiled project directory: %w", err)
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("compiled project path %q is not a directory", projectPath)
+	}
+	if s.App == nil {
+		return false, fmt.Errorf("Wails application is not configured")
+	}
+
+	var command *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		command = exec.Command("explorer", projectPath)
+	case "darwin":
+		command = exec.Command("open", projectPath)
+	default:
+		command = exec.Command("xdg-open", projectPath)
+	}
+	if err := command.Start(); err != nil {
+		return false, fmt.Errorf("open compiled project directory: %w", err)
+	}
+	go func() {
+		if err := command.Wait(); err != nil {
+			log.Printf("could not open compiled project directory %q: %v", projectPath, err)
+		}
+	}()
+
+	return true, nil
 }
 
 // GetProjectEnv reads the env.json for a given project
@@ -276,6 +387,9 @@ func (*ProjectsService) GetApiSchema(project string) ([]any, error) {
 	var marshaledData = make([]any, 0)
 	data, err := os.ReadFile(path.Join(dir, project, "api.json"))
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return marshaledData, nil
+		}
 		return marshaledData, err
 	}
 

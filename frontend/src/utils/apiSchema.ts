@@ -116,17 +116,6 @@ export  const statusCodes  = {
 }
 
 export const getStatuesCodeList = Object.keys(statusCodes).map((key)=>({label:key,value:statusCodes[key as keyof typeof statusCodes]}))
-export const // Define the array of supported types.
-dataTypes = [
-    'null',
-    'string',
-    'int',
-    'list',
-    'bool',
-    'list (string)',
-    'list (int)',
-];
-
 export function blockHasHttpResponse():boolean {
 	return false
 }

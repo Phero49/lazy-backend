@@ -109,7 +109,7 @@
         <q-card-section class="q-pb-none">
           <div class="text-h6 text-white text-weight-bold">New Project</div>
           <div class="text-caption text-grey-6">
-            Initialize a new lazy-backend workspace.
+            Initialize a workspace and choose where its compiled project will be saved.
           </div>
         </q-card-section>
 
@@ -129,6 +129,32 @@
               <q-icon name="bi-plus-square" size="xs" color="primary" />
             </template>
           </q-input>
+          <q-input
+            dark
+            dense
+            standout
+            v-model="newProjectOutputPath"
+            class="q-mt-md"
+            label="Compiled Project Path"
+            placeholder="Select a destination folder"
+            readonly
+            @click="chooseProjectOutputPath"
+            :rules="[(val) => !!val || 'Choose a destination folder']"
+          >
+            <template #append>
+              <q-btn
+                flat
+                round
+                dense
+                icon="folder_open"
+                aria-label="Choose compiled project destination"
+                :disable="creating"
+                @click.stop="chooseProjectOutputPath"
+              >
+                <q-tooltip>Choose destination folder</q-tooltip>
+              </q-btn>
+            </template>
+          </q-input>
         </q-card-section>
 
         <q-card-actions align="right" class="q-pt-md">
@@ -138,6 +164,7 @@
             label="Create Project"
             color="primary"
             :loading="creating"
+            :disable="!newProjectName.trim() || !newProjectOutputPath"
             @click="handleCreateProject"
             no-caps
           />
@@ -154,17 +181,19 @@ import {
   ListProjects,
   CreateNewProject,
   DeleteProject,
+  SelectProjectOutputPath,
 } from "#/bindings/lazy-backend/services/projectsservice";
 import { useAppContextStore } from "../../store/appContext";
 import { useQuasar } from "quasar";
 import { useDatabaseSchema } from "#/composables/databaseSchema";
-import { StartProjectDependencies } from "#/wailsjs/go/main/App";
+import { recordRecentProject } from "~/utils/recentProjects";
 
 const $q = useQuasar();
 const store = useAppContextStore();
 const projects = ref<{ name: string; path: string }[] | undefined>();
 const addNewProject = ref(false);
 const newProjectName = ref("");
+const newProjectOutputPath = ref("");
 const creating = ref(false);
 
 const loadProjects = async () => {
@@ -190,12 +219,25 @@ const loadProjects = async () => {
 
 onMounted(loadProjects);
 
+const chooseProjectOutputPath = async () => {
+  try {
+    const selectedPath = await SelectProjectOutputPath();
+    if (selectedPath) {
+      newProjectOutputPath.value = selectedPath;
+    }
+  } catch (error) {
+    if (!String(error).toLowerCase().includes("cancel")) {
+      $q.notify({ type: "negative", message: `Could not choose destination: ${String(error)}` });
+    }
+  }
+};
+
 const handleCreateProject = async () => {
-  if (!newProjectName.value) return;
+  if (!newProjectName.value.trim() || !newProjectOutputPath.value) return;
 
   creating.value = true;
   try {
-    const res = await CreateNewProject(newProjectName.value);
+    const res = await CreateNewProject(newProjectName.value.trim(), newProjectOutputPath.value.trim());
     if (res.created) {
       $q.notify({
         type: "positive",
@@ -203,6 +245,7 @@ const handleCreateProject = async () => {
         timeout: 2000,
       });
       newProjectName.value = "";
+      newProjectOutputPath.value = "";
       addNewProject.value = false;
       await loadProjects();
     } else {
@@ -221,9 +264,15 @@ const handleCreateProject = async () => {
   }
 };
 
-const selectProject = (project: { name: string; path: string }) => {
-  store.$reset()
-  store.setCurrentProject(project.name);
+const selectProject = async (project: { name: string; path: string }) => {
+  if (store.currentProject === project.name) return;
+  recordRecentProject(project.name);
+  try {
+    await store.setCurrentProject(project.name);
+  } catch (error) {
+    $q.notify({ type: "negative", message: `Could not open project: ${String(error)}` });
+    return;
+  }
   $q.notify({
     message: `Switched to project: ${project.name}`,
     color: "dark",
@@ -232,7 +281,6 @@ const selectProject = (project: { name: string; path: string }) => {
     position: "bottom-right",
     timeout: 1500,
   });
-  StartProjectDependencies(project.name)
   setTimeout(() => {
       const db  =  useDatabaseSchema()
   db.connectDefault()
@@ -252,6 +300,9 @@ async function deleteProject(project: { name: string; path: string }) {
     dark: true,
   }).onOk(async () => {
     try {
+      if (store.currentProject === project.name) {
+        await store.setCurrentProject(null);
+      }
       const res = await DeleteProject(project.path);
       if (res.success) {
         $q.notify({
@@ -260,9 +311,6 @@ async function deleteProject(project: { name: string; path: string }) {
           timeout: 2000,
         });
         await loadProjects();
-        if (store.currentProject === project.name) {
-          store.setCurrentProject(null);
-        }
       } else {
         $q.notify({
           type: "negative",
