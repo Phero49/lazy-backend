@@ -85,9 +85,17 @@ func (*ProjectsService) CreateNewProject(name, outputPath string) ProjectRespons
 
 	// Create env.json
 	envData := map[string]interface{}{
-		"database": []interface{}{},
-		"ssh":      []interface{}{},
-		"apiKeys":  []interface{}{},
+		"database": map[string]interface{}{
+			"DB_HOST":     "localhost",
+			"DB_NAME":     "just_me",
+			"DB_PASSWORD": "",
+			"DB_PORT":     3306,
+			"DB_SSLMODE":  "",
+			"DB_TIMEOUT":  5000,
+			"DB_USER":     "root",
+		},
+		"ssh":     []interface{}{},
+		"apiKeys": []interface{}{},
 	}
 
 	envBytes, _ := json.MarshalIndent(envData, "", "  ")
@@ -282,6 +290,12 @@ func (*ProjectsService) ListProjects() ([]string, error) {
 
 // SaveProjectEnv saves the env.json for a given project
 func (*ProjectsService) SaveProjectEnv(projectName string, envData map[string]interface{}) ProjectResult {
+	if database, exists := envData["database"]; exists {
+		if _, ok := database.(map[string]interface{}); !ok {
+			return ProjectResult{Success: false, Message: "database configuration must be an object"}
+		}
+	}
+
 	projectRootDir, err := GetProjectDir()
 	if err != nil {
 		return ProjectResult{Success: false, Message: err.Error()}

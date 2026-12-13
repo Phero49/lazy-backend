@@ -18,6 +18,8 @@ export namespace io {
 	    method: string;
 	    route: string;
 	    url: string;
+	    stream: boolean;
+	    projectDatabase: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new EndPointData(source);
@@ -28,6 +30,8 @@ export namespace io {
 	        this.method = source["method"];
 	        this.route = source["route"];
 	        this.url = source["url"];
+	        this.stream = source["stream"];
+	        this.projectDatabase = source["projectDatabase"];
 	    }
 	}
 	export class DatabaseEndPoints {
@@ -38,6 +42,8 @@ export namespace io {
 	    "compile-project": EndPointData;
 	    "compile-end-point": EndPointData;
 	    "run-project": EndPointData;
+	    "write-env": EndPointData;
+	    "project-env": EndPointData;
 	
 	    static createFrom(source: any = {}) {
 	        return new DatabaseEndPoints(source);
@@ -52,6 +58,8 @@ export namespace io {
 	        this["compile-project"] = this.convertValues(source["compile-project"], EndPointData);
 	        this["compile-end-point"] = this.convertValues(source["compile-end-point"], EndPointData);
 	        this["run-project"] = this.convertValues(source["run-project"], EndPointData);
+	        this["write-env"] = this.convertValues(source["write-env"], EndPointData);
+	        this["project-env"] = this.convertValues(source["project-env"], EndPointData);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

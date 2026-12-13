@@ -33,6 +33,8 @@ type EndPointData struct {
 	Method string `json:"method"`
 	Route  string `json:"route"`
 	URL    string `json:"url"`
+	Stream bool   `json:"stream,omitempty"`
+	ProjectDatabase bool  `json:"projectDatabase,omitempty"`
 }
 
 type DatabaseEndPoints struct {
@@ -43,6 +45,8 @@ type DatabaseEndPoints struct {
 	CompileProject  EndPointData `json:"compile-project"`
 	CompileEndPoint EndPointData `json:"compile-end-point"`
 	RunProject      EndPointData `json:"run-project"`
+	WriteEnv        EndPointData `json:"write-env"`
+	ProjectEnv      EndPointData `json:"project-env"`
 }
 
 // PluginItem represents the data stored in the global plugins list

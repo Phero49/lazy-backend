@@ -79,6 +79,38 @@
             >
           </div>
           <q-separator vertical dark class="bg-grey-9" />
+          <q-btn
+            flat
+            dense
+            no-caps
+            class="project-status-button"
+            :disable="!store.currentProject"
+            @click="store.showProjectLogs = true"
+          >
+            <div
+              class="status-dot"
+              :class="{
+                starting: store.projectStatus === 'starting',
+                online: store.projectStatus === 'running',
+                stopped: store.projectStatus === 'stopped' || store.projectStatus === 'idle',
+                error: store.projectStatus === 'error',
+              }"
+            />
+            <span class="q-ml-xs">
+              {{
+                store.projectStatus === 'starting'
+                  ? 'Project: Starting'
+                  : store.projectStatus === 'running'
+                    ? 'Project: Running'
+                    : store.projectStatus === 'stopped'
+                      ? 'Project: Stopped'
+                      : store.projectStatus === 'error'
+                        ? 'Project: Error'
+                        : 'Project: Not running'
+              }}
+            </span>
+            <q-tooltip>View project logs</q-tooltip>
+          </q-btn>
           <div class="row items-center q-gutter-x-xs">
             <q-icon name="bi-git" size="12px" />
             <span>main*</span>
@@ -295,6 +327,26 @@ onMounted(async () => {
     background: var(--q-primary);
     box-shadow: 0 0 8px var(--q-primary);
   }
+
+  &.starting {
+    background: #f0b429;
+    box-shadow: 0 0 8px #f0b429;
+  }
+
+  &.stopped {
+    background: #7d8394;
+  }
+
+  &.error {
+    background: #e5484d;
+    box-shadow: 0 0 8px #e5484d;
+  }
+}
+
+.project-status-button {
+  min-height: 20px;
+  color: #c9cdd8;
+  font-size: 10px;
 }
 
 .border-grey {

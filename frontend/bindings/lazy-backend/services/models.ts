@@ -17,6 +17,8 @@ export interface DatabaseEndPoints {
     "compile-project": EndPointData;
     "compile-end-point": EndPointData;
     "run-project": EndPointData;
+    "write-env": EndPointData;
+    "project-env": EndPointData;
 }
 
 export interface Dependence {
@@ -47,6 +49,8 @@ export interface EndPointData {
     "method": string;
     "route": string;
     "url": string;
+    "stream"?: boolean;
+    "projectDatabase"?: boolean;
 }
 
 /**

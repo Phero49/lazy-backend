@@ -66,7 +66,7 @@
             </div>
             <q-list v-else dense padding class="q-gutter-y-xs">
               <q-expansion-item
-                v-for="(items, category) in envData"
+                v-for="(items, category) in displayEnvData"
                 :key="category"
                 :label="(category as unknown as string).toUpperCase()"
                 header-class="text-overline text-grey-6 text-weight-bold"
@@ -130,15 +130,25 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeMount, ref, watch } from "vue";
+import { computed, onBeforeMount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { GetProjectEnv } from "../../../bindings/lazy-backend/services/projectsservice";
+import { mapLabel } from "../../utils/utills";
 import { useAppContextStore, WorkspaceTab } from "../../store/appContext";
 
 const store = useAppContextStore();
 const router = useRouter();
 const envData = ref<any>();
 const tab = ref("dev");
+const displayEnvData = computed(() => {
+  if (!envData.value) return null;
+
+  const database = envData.value.database;
+  const databaseItems = database && typeof database === "object" && !Array.isArray(database) && Object.keys(database).length > 0
+    ? [{ Database: database }]
+    : [];
+  return { ...envData.value, database: databaseItems };
+});
 
 const loadEnv = async () => {
   if (store.currentProject) {
@@ -148,25 +158,11 @@ const loadEnv = async () => {
   }
 };
 
-function mapLabel(category: string, data: any): string {
-  const values = Object.values(data) as any;
-  switch (category) {
-    case "database":
-      return `${values[0].host}@${values[0].database}`;
-    case "ssh":
-      return "bi-terminal-fill";
-    case "apiKeys":
-      return `${Object.keys(values[0])[0]}`;
-    default:
-      return "bi-gear";
-  }
-}
-
 onBeforeMount(loadEnv);
 watch(() => store.currentProject, loadEnv);
 
 const openConfigTab = (category: string, item: any) => {
-  const label = Object.keys(item)[0];
+  const label = category === "database" ? "database" : Object.keys(item)[0];
   const tab: WorkspaceTab = {
     id: `${category}-${label}`,
     label: label,

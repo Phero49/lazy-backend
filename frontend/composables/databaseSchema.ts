@@ -108,23 +108,23 @@ function createDatabaseSchema(): DatabaseSchemaState {
 
   /** Loads database profiles for the active project and stores them in the shared config list. */
   async function loadConfigurations() {
+    configurations.value = [];
     if (!appContext.currentProject) return;
 
     try {
       const env = await GetProjectEnv(appContext.currentProject);
-      const dbList = env.database || [];
-     const mappedDb = dbList.map((item: any) => {
-        const value = Object.keys(item)[0];
-        const label = mapLabel("database", item);
+      const database = env?.database;
+      const config = database && typeof database === "object" && !Array.isArray(database)
+        ? database as Record<string, unknown>
+        : undefined;
 
-        return {
-          name: value,
-          label,
-          config: item[value],
-        };
-      });
-     
-       configurations.value =  mappedDb
+      configurations.value = config && Object.keys(config).length > 0
+        ? [{
+            name: "database",
+            label: mapLabel("database", config) || "Database",
+            config,
+          }]
+        : [];
     } catch (error) {
       console.error("Failed to load configurations:", error);
     }
@@ -151,6 +151,7 @@ function createDatabaseSchema(): DatabaseSchemaState {
   async function connect(profile: DBProfile) {
     connecting.value = profile.label;
     try {
+      activeConnections.value.clear();
       appContext.setActiveConnection(profile.label);
       await refreshTables(profile.label);
 

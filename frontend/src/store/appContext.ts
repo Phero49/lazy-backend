@@ -496,6 +496,9 @@ export const useAppContextStore = defineStore("appContext", {
       } | null,
     },
     runningPluginNames: [] as string[],
+    showProjectLogs: false,
+    projectStatus: "idle" as "idle" | "starting" | "running" | "stopped" | "error",
+    projectLogOutput: "",
     databaseAttributes: [] as DatabaseAttribute[],
   }),
   getters: {
@@ -592,6 +595,9 @@ export const useAppContextStore = defineStore("appContext", {
       this.activePlugins.api = null;
       this.activePlugins.database = null;
       this.currentProject = projectName;
+      this.showProjectLogs = false;
+      this.projectStatus = "idle";
+      this.projectLogOutput = "";
       this.activeConnectionName = null;
       this.databaseSchemas = {};
       this.apiSchema = [];

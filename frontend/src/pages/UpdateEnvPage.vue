@@ -116,6 +116,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useQuasar } from "quasar";
 import { GetProjectEnv, SaveProjectEnv } from "../../bindings/lazy-backend/services/projectsservice";
 import { useAppContextStore } from "../store/appContext";
+import { EnvTypes } from "..";
 
 const route = useRoute();
 const router = useRouter();
@@ -123,7 +124,7 @@ const $q = useQuasar();
 const store = useAppContextStore();
 
 const props = defineProps<{
-  type?: string;
+  type?: EnvTypes;
   inDialog?: boolean;
 }>();
 const emit = defineEmits<{ close: [] }>();

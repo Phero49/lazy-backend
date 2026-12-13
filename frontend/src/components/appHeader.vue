@@ -112,7 +112,12 @@
               <q-item
                 clickable
                 v-close-popup
-                :disable="!hasApiPluginEndpoint('run-project') || !!projectAction"
+                :disable="
+                  !hasApiPluginEndpoint('run-project') ||
+                  !!projectAction ||
+                  projectStatus === 'starting' ||
+                  projectStatus === 'running'
+                "
                 @click="startProject"
               >
                 <q-item-section avatar><q-icon name="play_arrow" /></q-item-section>
@@ -131,6 +136,31 @@
                 <q-item-section avatar><q-icon name="folder_open" /></q-item-section>
                 <q-item-section>Open compiled project</q-item-section>
                 <q-item-section side v-if="openingCompiledProject">
+                  <q-spinner size="16px" />
+                </q-item-section>
+              </q-item>
+              <q-separator dark />
+              <q-item
+                clickable
+                v-close-popup
+                :disable="!hasApiPluginEndpoint('write-env') || !!projectAction"
+                @click="writeKeysToCompiledProject"
+              >
+                <q-item-section avatar><q-icon name="key" /></q-item-section>
+                <q-item-section>Write keys</q-item-section>
+                <q-item-section side v-if="projectAction === 'write-keys'">
+                  <q-spinner size="16px" />
+                </q-item-section>
+              </q-item>
+              <q-item
+                clickable
+                v-close-popup
+                :disable="!hasApiPluginEndpoint('project-env') || !hasApiPluginEndpoint('write-env') || !!projectAction"
+                @click="updateCompiledProjectEnv"
+              >
+                <q-item-section avatar><q-icon name="sync" /></q-item-section>
+                <q-item-section>Update project env</q-item-section>
+                <q-item-section side v-if="projectAction === 'update-env'">
                   <q-spinner size="16px" />
                 </q-item-section>
               </q-item>
@@ -278,6 +308,90 @@
       </q-card>
     </q-dialog>
 
+    <q-dialog v-model="showRequiredEnvDialog" persistent>
+      <q-card class="bg-dark-soft" style="width: 560px; max-width: 92vw; max-height: 90vh; overflow-y: auto">
+        <q-card-section>
+          <div class="text-h6">
+            {{ requiredEnvDialogMode === 'update' ? 'Update project environment' : 'Project environment' }}
+          </div>
+          <div class="text-caption text-grey-5">
+            {{
+              requiredEnvDialogMode === 'update'
+                ? 'Edit the environment values returned by the API plugin.'
+                : 'The API plugin needs these values to configure or start the generated project.'
+            }}
+            Values are saved to its .env file.
+          </div>
+        </q-card-section>
+        <q-card-section class="q-pt-none">
+          <div v-for="field in requiredEnvFields" :key="field.key" class="q-mb-md">
+            <q-input
+              v-model="requiredEnvValues[field.key]"
+              dark
+              outlined
+              dense
+              :label="field.label || field.key"
+              :type="field.secret ? 'password' : 'text'"
+              :rules="field.required ? [(value) => !!String(value ?? '').trim() || `${field.label || field.key} is required`] : []"
+            >
+              <template #hint>
+                {{ field.description }}
+                <span v-if="!field.required"> (optional)</span>
+              </template>
+            </q-input>
+          </div>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn
+            flat
+            no-caps
+            :label="requiredEnvDialogMode === 'update' ? 'Cancel' : 'Skip for now'"
+            :disable="savingRequiredEnv"
+            @click="cancelRequiredEnvDialog"
+          />
+          <q-btn
+            unelevated
+            no-caps
+            color="primary"
+            :label="requiredEnvDialogMode === 'update' ? 'Save changes' : 'Save environment'"
+            :loading="savingRequiredEnv"
+            @click="saveRequiredProjectEnv"
+          />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog v-model="showProjectLogs">
+      <q-card class="bg-dark-soft" style="width: 860px; max-width: 94vw">
+        <q-card-section class="row items-center">
+          <div>
+            <div class="text-h6">Project logs</div>
+            <div class="text-caption text-grey-5">
+              {{
+                projectAction === 'start'
+                  ? 'Live output while the API plugin prepares and starts the project.'
+                  : projectStatus === 'running'
+                    ? 'Project is running. Runtime output and errors appear here.'
+                    : projectStatus === 'stopped'
+                      ? 'Project stopped. Previous output is preserved here.'
+                      : projectStatus === 'error'
+                        ? 'Project failed. Previous output is preserved here.'
+                        : 'Project startup output.'
+              }}
+            </div>
+          </div>
+          <q-space />
+          <q-spinner v-if="projectAction === 'start' || projectStatus === 'starting'" color="primary" size="20px" />
+        </q-card-section>
+        <q-card-section class="q-pt-none">
+          <pre ref="projectLogsElement" class="project-log-output">{{ projectLogOutput || "Waiting for plugin output..." }}</pre>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat no-caps label="Close" v-close-popup />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
     <q-dialog v-model="showNewProject" persistent>
       <q-card class="new-project-dialog">
         <q-card-section>
@@ -367,7 +481,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Window } from "@wailsio/runtime";
 import { useAppContextStore } from "~/store/appContext";
 import { useHeaderPluginActions } from "#/composables/useHeaderPluginActions";
@@ -381,7 +495,10 @@ const store = useAppContextStore();
 const pluginActions = useHeaderPluginActions();
 const projectActions = useHeaderProjectActions();
 const isMaximized = ref(false);
-function hasApiPluginEndpoint(name: "create-project" | "compile-project" | "run-project") {
+const projectLogsElement = ref<HTMLElement | null>(null);
+function hasApiPluginEndpoint(
+  name: "create-project" | "compile-project" | "run-project" | "write-env" | "project-env",
+) {
   const plugin = store.activePlugins.api;
   return Boolean(
     plugin &&
@@ -393,10 +510,18 @@ const {
   showEnvEditor,
   showDependenciesDialog,
   showPluginManager,
+  showProjectLogs,
+  projectStatus,
+  projectLogOutput,
   activeEnvType,
   compiling,
   projectAction,
   openingCompiledProject,
+  showRequiredEnvDialog,
+  requiredEnvDialogMode,
+  requiredEnvFields,
+  requiredEnvValues,
+  savingRequiredEnv,
   createEnvConfig,
   openDependenciesDialog,
   compileActiveTab,
@@ -404,6 +529,10 @@ const {
   compileFullProject,
   startProject,
   openCompiledProject,
+  saveRequiredProjectEnv,
+  cancelRequiredEnvDialog,
+  writeKeysToCompiledProject,
+  updateCompiledProjectEnv,
   installLocalPlugin,
   openPluginManager,
 } = pluginActions;
@@ -435,6 +564,15 @@ const { undo, redo } = useHeaderShortcuts({
 });
 
 onMounted(() => void refreshProjects());
+async function scrollProjectLogsToBottom() {
+  await nextTick();
+  const element = projectLogsElement.value;
+  if (element) element.scrollTop = element.scrollHeight;
+}
+watch(projectLogOutput, scrollProjectLogsToBottom);
+watch(showProjectLogs, (isOpen) => {
+  if (isOpen) void scrollProjectLogsToBottom();
+});
 </script>
 
 <style scoped>
@@ -442,6 +580,20 @@ onMounted(() => void refreshProjects());
   --wails-draggable: drag;
 
  
+}
+
+.project-log-output {
+  min-height: 280px;
+  max-height: 55vh;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border-radius: 6px;
+  background: #101318;
+  color: #d7e0ea;
+  font: 12px/1.5 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .app-bar {

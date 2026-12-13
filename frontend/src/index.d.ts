@@ -120,7 +120,7 @@ type ApiResponse = {
 }
 
 type AvailableDataSources = "static" | "module" | "payload" | "operationBlock";
-
+type EnvTypes =  "API Key" | "Database" | "SSH" | "Other Env"
 type BlockScope = {
         operation: OperationBlock | undefined;
         condition: ConditionGate | null | undefined;
