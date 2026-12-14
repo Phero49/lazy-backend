@@ -12,8 +12,12 @@ export interface Database {
 export interface DatabaseEndPoints {
     "attributes": EndPointData;
     "import-database": EndPointData;
+    "test-connection": EndPointData;
+    "create-database": EndPointData;
+    "rename-database": EndPointData;
     "create-project": EndPointData;
     "compile": EndPointData;
+    "db-write": EndPointData;
     "compile-project": EndPointData;
     "compile-end-point": EndPointData;
     "run-project": EndPointData;

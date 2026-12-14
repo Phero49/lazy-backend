@@ -37,8 +37,12 @@ export namespace io {
 	export class DatabaseEndPoints {
 	    attributes: EndPointData;
 	    "import-database": EndPointData;
+	    "test-connection": EndPointData;
+	    "create-database": EndPointData;
+	    "rename-database": EndPointData;
 	    "create-project": EndPointData;
 	    compile: EndPointData;
+	    "db-write": EndPointData;
 	    "compile-project": EndPointData;
 	    "compile-end-point": EndPointData;
 	    "run-project": EndPointData;
@@ -53,8 +57,12 @@ export namespace io {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.attributes = this.convertValues(source["attributes"], EndPointData);
 	        this["import-database"] = this.convertValues(source["import-database"], EndPointData);
+	        this["test-connection"] = this.convertValues(source["test-connection"], EndPointData);
+	        this["create-database"] = this.convertValues(source["create-database"], EndPointData);
+	        this["rename-database"] = this.convertValues(source["rename-database"], EndPointData);
 	        this["create-project"] = this.convertValues(source["create-project"], EndPointData);
 	        this.compile = this.convertValues(source["compile"], EndPointData);
+	        this["db-write"] = this.convertValues(source["db-write"], EndPointData);
 	        this["compile-project"] = this.convertValues(source["compile-project"], EndPointData);
 	        this["compile-end-point"] = this.convertValues(source["compile-end-point"], EndPointData);
 	        this["run-project"] = this.convertValues(source["run-project"], EndPointData);

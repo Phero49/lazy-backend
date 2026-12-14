@@ -30,18 +30,22 @@ type Stack struct {
 	Language  *string `json:"language"`
 }
 type EndPointData struct {
-	Method string `json:"method"`
-	Route  string `json:"route"`
-	URL    string `json:"url"`
-	Stream bool   `json:"stream,omitempty"`
-	ProjectDatabase bool  `json:"projectDatabase,omitempty"`
+	Method          string `json:"method"`
+	Route           string `json:"route"`
+	URL             string `json:"url"`
+	Stream          bool   `json:"stream,omitempty"`
+	ProjectDatabase bool   `json:"projectDatabase,omitempty"`
 }
 
 type DatabaseEndPoints struct {
 	Attributes      EndPointData `json:"attributes"`
 	ImportDatabase  EndPointData `json:"import-database"`
+	TestConnection  EndPointData `json:"test-connection"`
+	CreateDatabase  EndPointData `json:"create-database"`
+	RenameDatabase  EndPointData `json:"rename-database"`
 	CreateProject   EndPointData `json:"create-project"`
 	Compile         EndPointData `json:"compile"`
+	DBWrite         EndPointData `json:"db-write"`
 	CompileProject  EndPointData `json:"compile-project"`
 	CompileEndPoint EndPointData `json:"compile-end-point"`
 	RunProject      EndPointData `json:"run-project"`
@@ -71,8 +75,8 @@ type DatabaseAttribute struct {
 	Description string           `json:"description"`
 	Type        string           `json:"type"` // "property" or "function"
 	Params      []AttributeParam `json:"params,omitempty"`
-} 
- 
+}
+
 type DatabaseAttributes []DatabaseAttribute
 
 type PluginService struct {

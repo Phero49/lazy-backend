@@ -207,7 +207,7 @@
           no-caps
           icon="play_arrow"
           label="Run"
-          :disable="!store.currentProject || compiling"
+          :disable="!store.currentProject || compiling || showCompiledDatabaseSql"
           :loading="compiling"
           @click="compileActiveTab"
         >
@@ -356,6 +356,53 @@
             :label="requiredEnvDialogMode === 'update' ? 'Save changes' : 'Save environment'"
             :loading="savingRequiredEnv"
             @click="saveRequiredProjectEnv"
+          />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog
+      v-model="showCompiledDatabaseSql"
+      :persistent="writingDatabaseSchema"
+      @hide="closeCompiledDatabaseSql"
+    >
+      <q-card class="bg-dark-soft" style="width: 860px; max-width: 94vw">
+        <q-card-section>
+          <div class="text-h6">Compiled database SQL</div>
+          <div class="text-caption text-grey-5">
+            Review the generated SQL. It will only be applied when you choose Write.
+          </div>
+        </q-card-section>
+        <q-card-section class="q-pt-none">
+          <q-input
+            :model-value="compiledDatabaseSql"
+            type="textarea"
+            readonly
+            dark
+            outlined
+            input-style="min-height: 45vh; max-height: 60vh; font-family: monospace; white-space: pre; overflow: auto"
+            aria-label="Compiled database SQL"
+          />
+          <div v-if="databaseSchemaWritten" class="text-positive text-caption q-mt-sm">
+            SQL was written to the database.
+          </div>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn
+            flat
+            no-caps
+            label="Close"
+            :disable="writingDatabaseSchema"
+            @click="closeCompiledDatabaseSql"
+          />
+          <q-btn
+            unelevated
+            no-caps
+            color="primary"
+            :label="databaseSchemaWritten ? 'Written' : 'Write to database'"
+            :loading="writingDatabaseSchema"
+            :disable="databaseSchemaWritten"
+            @click="writeCompiledDatabaseSchema"
           />
         </q-card-actions>
       </q-card>
@@ -515,6 +562,10 @@ const {
   projectLogOutput,
   activeEnvType,
   compiling,
+  showCompiledDatabaseSql,
+  compiledDatabaseSql,
+  writingDatabaseSchema,
+  databaseSchemaWritten,
   projectAction,
   openingCompiledProject,
   showRequiredEnvDialog,
@@ -525,6 +576,8 @@ const {
   createEnvConfig,
   openDependenciesDialog,
   compileActiveTab,
+  closeCompiledDatabaseSql,
+  writeCompiledDatabaseSchema,
   scaffoldProject,
   compileFullProject,
   startProject,
@@ -654,15 +707,6 @@ watch(showProjectLogs, (isOpen) => {
   margin-left: 8px;
   color: #7d8394;
   font-size: 11px;
-}
-
-.run-btn {
-  padding: 0 10px;
-  border-radius: 5px;
-  background: #4ade9a;
-  color: #0f1115;
-  font-size: 11px;
-  font-weight: 600;
 }
 
 .run-btn.is-running {

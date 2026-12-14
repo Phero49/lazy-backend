@@ -158,7 +158,11 @@
             {{ currentDatabaseName ? "Rename database schema" : "Set database name" }}
           </div>
           <div class="text-caption text-grey-7 q-mt-xs">
-            This sets the database name used in this project; it does not rename a database on the plugin server.
+            {{
+              currentDatabaseName
+                ? "Renaming updates the database on the server and the name used in this project."
+                : "This sets the database name used in this project."
+            }}
           </div>
         </q-card-section>
         <q-card-section>
@@ -170,6 +174,19 @@
             @update:model-value="updateRenameDatabaseName"
             @keyup.enter="saveDatabaseName"
           />
+          <q-checkbox
+            v-if="!currentDatabaseName"
+            v-model="createDatabaseOnServer"
+            label="Create database on server"
+            class="q-mt-sm"
+          />
+          <div v-if="!currentDatabaseName" class="text-caption text-grey-7 q-ml-xl">
+            Requires a saved database connection in Project Env and a running database plugin.
+          </div>
+          <div v-else class="text-caption text-grey-7 q-mt-sm">
+            Tables and data are moved. Databases containing views, routines, or events cannot be renamed;
+            database-level grants are not transferred.
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat no-caps label="Cancel" v-close-popup />
@@ -194,6 +211,10 @@ import { useAppContextStore } from "../../store/appContext";
 import { useDatabaseSchema } from "../../../composables/databaseSchema";
 import { openNewDatabaseTab } from "~/utils/databaseUtills";
 import { useQuasar } from "quasar";
+import {
+  getProjectDatabaseEnv,
+  postToDatabasePlugin,
+} from "~/client/database";
 
 const router = useRouter();
 const $q = useQuasar();
@@ -205,6 +226,7 @@ const currentDatabaseName = existingDatabaseName;
 const renameDialogOpen = ref(false);
 const renameDatabaseName = ref("");
 const renamingDatabase = ref(false);
+const createDatabaseOnServer = ref(true);
 const {
   loadingTables,
   tableFilter,
@@ -216,6 +238,7 @@ const {
 watch(
   existingDatabaseName,
   (name) => {
+    // Keep the store's selected connection aligned with the fallback name shown by the explorer.
     if (name && appContext.activeConnectionName !== name) {
       appContext.setActiveConnection(name);
     }
@@ -224,6 +247,7 @@ watch(
 );
 
 function normalizeName(value: string): string {
+  // Use one stable identifier for project schemas and their tab paths.
   return value.trim().replace(/\s+/g, "_");
 }
 
@@ -231,8 +255,14 @@ function updateRenameDatabaseName(value: string | number | null) {
   renameDatabaseName.value = normalizeName(String(value ?? ""));
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  // Plugin responses are untrusted JSON; narrow them before reading success fields.
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function openRenameDialog() {
   renameDatabaseName.value = currentDatabaseName.value;
+  createDatabaseOnServer.value = true;
   renameDialogOpen.value = true;
 }
 
@@ -259,6 +289,7 @@ async function createTable() {
 }
 
 function renameOpenDatabaseTabs(oldName: string, newName: string) {
+  // Database names are embedded in tab routes and keyed editor history, so rename both together.
   const renamedPaths: Array<{ oldPath: string; newPath: string }> = [];
   for (const tab of appContext.openedTabs) {
     const match = tab.path.match(/^\/database\/schema\/([^/]+)\//);
@@ -305,32 +336,89 @@ async function saveDatabaseName() {
   }
 
   const schema = appContext.databaseSchemas[oldName];
-  if (!oldName || !schema) {
-    appContext.setActiveConnection(newName);
-    renameDialogOpen.value = false;
-    $q.notify({ type: "positive", message: "Database name set." });
+  if (!oldName) {
+    // With no local schema yet, optionally establish the remote DB before changing local selection.
+    renamingDatabase.value = true;
+    try {
+      if (createDatabaseOnServer.value) {
+        const projectName = appContext.currentProject;
+        if (!projectName) throw new Error("Open a project before creating a server database.");
+        const databaseEnv = await getProjectDatabaseEnv(projectName, newName);
+        const connection = await postToDatabasePlugin("test-connection", { databaseEnv });
+        if (!isRecord(connection) || connection.success !== true) {
+          throw new Error("The database plugin did not confirm the MariaDB connection.");
+        }
+        const createdDatabase = await postToDatabasePlugin("create-database", { name: newName });
+        if (!isRecord(createdDatabase) || createdDatabase.success !== true) {
+          throw new Error("The database plugin did not confirm database creation.");
+        }
+      }
+
+      appContext.setActiveConnection(newName);
+      renameDialogOpen.value = false;
+      $q.notify({
+        type: "positive",
+        message: createDatabaseOnServer.value
+          ? `Database "${newName}" is ready.`
+          : "Database name set.",
+      });
+    } catch (error) {
+      $q.notify({
+        type: "negative",
+        message: error instanceof Error ? error.message : "Could not set the database name.",
+      });
+    } finally {
+      renamingDatabase.value = false;
+    }
     return;
   }
 
+  // Rename the remote database first; only update local names after the plugin confirms success.
   const previousRoute = router.currentRoute.value.path;
-  appContext.databaseSchemas[newName] = schema;
-  delete appContext.databaseSchemas[oldName];
-  appContext.setActiveConnection(newName);
-  const renamedPaths = renameOpenDatabaseTabs(oldName, newName);
-  const newRoute = renamedPaths.find(({ oldPath }) => oldPath === previousRoute)?.newPath;
-  if (newRoute) await router.replace(newRoute);
-
   renamingDatabase.value = true;
+  let remoteRenamed = false;
+  let localSchemaRenamed = false;
+  let renamedPaths: Array<{ oldPath: string; newPath: string }> = [];
+  let newRoute: string | undefined;
   try {
-    const result = await appContext.saveDatabaseSchema();
-    if (!result.success) {
-      throw new Error(result.message || "Failed to save the database name.");
+    const projectName = appContext.currentProject;
+    if (!projectName) throw new Error("Open a project before renaming a server database.");
+    const databaseEnv = await getProjectDatabaseEnv(projectName, oldName);
+    const connection = await postToDatabasePlugin("test-connection", { databaseEnv });
+    if (!isRecord(connection) || connection.success !== true || connection.databaseExists !== true) {
+      throw new Error(`Could not verify that server database "${oldName}" exists.`);
     }
+
+    const renameResult = await postToDatabasePlugin("rename-database", { oldName, newName });
+    if (!isRecord(renameResult) || renameResult.success !== true) {
+      throw new Error("The database plugin did not confirm the database rename.");
+    }
+    remoteRenamed = true;
+
+    if (schema) {
+      appContext.databaseSchemas[newName] = schema;
+      delete appContext.databaseSchemas[oldName];
+      renamedPaths = renameOpenDatabaseTabs(oldName, newName);
+      localSchemaRenamed = true;
+    }
+    appContext.setActiveConnection(newName);
+    newRoute = renamedPaths.find(({ oldPath }) => oldPath === previousRoute)?.newPath;
+    if (newRoute) await router.replace(newRoute);
+
+    if (schema) {
+      const result = await appContext.saveDatabaseSchema();
+      if (!result.success) {
+        throw new Error(result.message || "Failed to save the database name.");
+      }
+    }
+
     renameDialogOpen.value = false;
-    $q.notify({ type: "positive", message: "Database schema renamed." });
+    $q.notify({ type: "positive", message: `Database "${oldName}" renamed to "${newName}".` });
   } catch (error) {
-    appContext.databaseSchemas[oldName] = schema;
-    delete appContext.databaseSchemas[newName];
+    if (localSchemaRenamed && schema) {
+      appContext.databaseSchemas[oldName] = schema;
+      delete appContext.databaseSchemas[newName];
+    }
     appContext.setActiveConnection(oldName);
     for (const { oldPath, newPath } of renamedPaths) {
       const tab = appContext.openedTabs.find((item) => item.path === newPath);
@@ -347,9 +435,32 @@ async function saveDatabaseName() {
       }
     }
     if (newRoute) await router.replace(previousRoute);
+    let message = error instanceof Error ? error.message : "Failed to rename database.";
+    if (remoteRenamed) {
+      try {
+        const projectName = appContext.currentProject;
+        if (!projectName) throw new Error("Project is no longer available for rollback.");
+        const rollbackEnv = await getProjectDatabaseEnv(projectName, newName);
+        const rollbackConnection = await postToDatabasePlugin("test-connection", {
+          databaseEnv: rollbackEnv,
+        });
+        if (
+          !isRecord(rollbackConnection) ||
+          rollbackConnection.success !== true ||
+          rollbackConnection.databaseExists !== true
+        ) {
+          throw new Error("Could not verify the renamed database before rollback.");
+        }
+        await postToDatabasePlugin("rename-database", { oldName: newName, newName: oldName });
+      } catch (rollbackError) {
+        message += ` The server database was renamed, but rollback failed: ${
+          rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+        }`;
+      }
+    }
     $q.notify({
       type: "negative",
-      message: error instanceof Error ? error.message : "Failed to rename database schema.",
+      message,
     });
   } finally {
     renamingDatabase.value = false;

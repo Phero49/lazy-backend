@@ -1,5 +1,4 @@
 <template>
-    {{ $route.fullPath }}
       
         <div  class="q-pa-lg">
           <div class="q-mb-md">

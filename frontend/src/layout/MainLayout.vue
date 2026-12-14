@@ -72,13 +72,7 @@
     <q-footer class="bg-dark-soft border-top q-py-xs q-px-md">
       <div class="row items-center no-wrap size-10 text-grey-7">
         <div class="row items-center q-gutter-x-md">
-          <div class="row items-center q-gutter-x-xs">
-            <div class="status-dot online" />
-            <span class="text-primary text-weight-bold"
-              >Go Service: Online</span
-            >
-          </div>
-          <q-separator vertical dark class="bg-grey-9" />
+       
           <q-btn
             flat
             dense
@@ -112,14 +106,24 @@
             <q-tooltip>View project logs</q-tooltip>
           </q-btn>
           <div class="row items-center q-gutter-x-xs">
-            <q-icon name="bi-git" size="12px" />
-            <span>main*</span>
+            <div
+              class="status-dot"
+              :class="apiPluginName === 'Not running' ? 'stopped' : 'online'"
+            />
+            <span>API: {{ apiPluginName }}</span>
           </div>
+          <div class="row items-center q-gutter-x-xs">
+            <div
+              class="status-dot"
+              :class="databasePluginName === 'Not running' ? 'stopped' : 'online'"
+            />
+            <span>Database: {{ databasePluginName }}</span>
+          </div>
+          
         </div>
         <q-space />
         <div class="row items-center q-gutter-x-md">
-          <span>Go 1.21.4</span>
-          <span>UTF-8</span>
+         
           <q-icon name="bi-bell-fill" size="12px" color="primary" />
         </div>
       </div>
@@ -128,7 +132,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import MainNav from "../components/MainNav.vue";
 import { useAppContextStore } from "../store/appContext";
@@ -141,6 +145,14 @@ import { getRecentProjects } from "~/utils/recentProjects";
 const router = useRouter();
 const route = useRoute();
 const store = useAppContextStore();
+const apiPluginName = computed(() => {
+  const plugin = store.activePlugins.api;
+  return plugin && store.runningPluginNames.includes(plugin.name) ? plugin.name : "Not running";
+});
+const databasePluginName = computed(() => {
+  const plugin = store.activePlugins.database;
+  return plugin && store.runningPluginNames.includes(plugin.name) ? plugin.name : "Not running";
+});
 const search = ref("");
 const $q = useQuasar()
 Events.On("plugin:error", (event) => {

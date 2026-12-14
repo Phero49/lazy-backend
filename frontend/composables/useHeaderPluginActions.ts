@@ -6,6 +6,10 @@ import {
   GetProjectOutputPath,
   OpenCompiledProject,
 } from "#/bindings/lazy-backend/services/projectsservice";
+import {
+  getProjectDatabaseEnv,
+  postToDatabasePlugin,
+} from "~/client/database";
 import { useAppContextStore } from "~/store/appContext";
 import type { EndPointList, Routes } from "~/store/appContext";
 import {
@@ -51,6 +55,12 @@ export function useHeaderPluginActions() {
   const projectLogOutput = toRef(store, "projectLogOutput");
   const activeEnvType = ref<EnvTypes | null>(null);
   const compiling = ref(false);
+  const showCompiledDatabaseSql = ref(false);
+  const compiledDatabaseSql = ref("");
+  const compiledDatabaseResult = ref<Record<string, unknown> | null>(null);
+  const compiledDatabasePlugin = ref<{ name: string; port: string } | null>(null);
+  const writingDatabaseSchema = ref(false);
+  const databaseSchemaWritten = ref(false);
   const projectAction = ref<
     "scaffold" | "compile" | "start" | "write-keys" | "update-env" | "collect-env" | null
   >(null);
@@ -308,7 +318,7 @@ export function useHeaderPluginActions() {
 
   /** Compiles the database schema or API endpoint shown in the active tab. */
   async function compileActiveTab() {
-    if (compiling.value || projectAction.value) return;
+    if (compiling.value || projectAction.value || showCompiledDatabaseSql.value) return;
     const activeTab = store.activeTab;
     if (!activeTab) {
       $q.notify({ type: "warning", message: "There is no active tab to compile." });
@@ -328,6 +338,7 @@ export function useHeaderPluginActions() {
     const isDatabaseTarget = store.activeLeftPanel === "tables";
     const expectedTabPrefix = isDatabaseTarget ? "/database/schema/" : "/api/";
     if (!activeTab.path.startsWith(expectedTabPrefix)) {
+    //error on empty tab
       $q.dialog({
         title: "No active compile target",
         message: isDatabaseTarget
@@ -341,6 +352,7 @@ export function useHeaderPluginActions() {
 
     const plugin = isDatabaseTarget ? store.activePlugins.database : store.activePlugins.api;
     const targetLabel = isDatabaseTarget ? "database" : "API";
+   //if no plugin is running 
     if (!plugin || !store.runningPluginNames.includes(plugin.name)) {
       $q.dialog({
         title: `No ${targetLabel} plugin running`,
@@ -364,12 +376,29 @@ export function useHeaderPluginActions() {
         }
         const schema = store.databaseSchemas[databaseName];
         if (!schema) throw new Error(`Database schema "${databaseName}" was not found.`);
-        await postToPlugin(
-          plugin,
-          plugin.plugin["end-points"].compile,
-          schema,
-          "database compile",
-        );
+        const projectName = store.currentProject;
+        if (!projectName) throw new Error("Open a project before compiling a database schema.");
+
+        const databaseEnv = await getProjectDatabaseEnv(projectName, databaseName);
+       //b4 processing the schema, check if the database is active on the server
+        const {data:connection,code} = await postToDatabasePlugin("test-connection", { databaseEnv });
+        if (code != 200) {
+          throw new Error(
+            `Database "${databaseName}" does not exist on the server. Set its name again and enable "Create database on server" before compiling.`,
+          );
+        }
+
+        const {code:code2,data:compiledSchema} = await postToDatabasePlugin<string>("compile", schema);
+        if (code != 200) {
+          throw new Error("The database plugin returned invalid compiled SQL.");
+        }
+        console.log(compiledSchema)
+
+        compiledDatabaseSql.value = compiledSchema
+        compiledDatabaseResult.value = compiledSchema;
+        compiledDatabasePlugin.value = { name: plugin.name, port: plugin.port };
+        databaseSchemaWritten.value = false;
+        showCompiledDatabaseSql.value = true;
       } else {
         const route = getCurrentApiRoute(activeTab.path);
         if (!route) throw new Error("Could not load the API endpoint from the active tab.");
@@ -390,11 +419,61 @@ export function useHeaderPluginActions() {
           "endpoint compile",
         );
       }
-      $q.notify({ type: "positive", message: `${targetLabel} structure compiled successfully.` });
+      if (!isDatabaseTarget) {
+        $q.notify({ type: "positive", message: `${targetLabel} structure compiled successfully.` });
+      }
     } catch (error) {
+      console.log(error)
       $q.notify({ type: "negative", message: `Could not compile ${targetLabel} structure: ${String(error)}` });
     } finally {
       compiling.value = false;
+    }
+  }
+
+  function closeCompiledDatabaseSql() {
+    showCompiledDatabaseSql.value = false;
+    compiledDatabaseSql.value = "";
+    compiledDatabaseResult.value = null;
+    compiledDatabasePlugin.value = null;
+    databaseSchemaWritten.value = false;
+  }
+
+  async function writeCompiledDatabaseSchema() {
+    if (writingDatabaseSchema.value || databaseSchemaWritten.value) return;
+    const compiledSchema = compiledDatabaseResult.value;
+    const compiledPlugin = compiledDatabasePlugin.value;
+    if (!compiledSchema || !compiledPlugin) {
+      $q.notify({ type: "negative", message: "There is no compiled database schema to write." });
+      return;
+    }
+    const activePlugin = store.activePlugins.database;
+    if (
+      !activePlugin ||
+      activePlugin.name !== compiledPlugin.name ||
+      activePlugin.port !== compiledPlugin.port
+    ) {
+      $q.notify({
+        type: "negative",
+        message: "The database plugin changed after compilation. Compile again before writing.",
+      });
+      return;
+    }
+
+    writingDatabaseSchema.value = true;
+    try {
+      const result = await postToDatabasePlugin("db-write", compiledSchema);
+      if (!isRecord(result) || result.success !== true) {
+        throw new Error("The database plugin did not confirm writing the compiled schema.");
+      }
+      databaseSchemaWritten.value = true;
+      $q.notify({ type: "positive", message: "Compiled database schema written successfully." });
+    } catch (error) {
+      $q.notify({
+        type: "negative",
+        message: `Could not write compiled database schema: ${String(error)}`,
+      });
+    } finally {
+      writingDatabaseSchema.value = false;
     }
   }
 
@@ -592,50 +671,6 @@ export function useHeaderPluginActions() {
       projectFolder,
       projectPath: projectTargetPath(projectFolder, projectName),
     }));
-  }
-
-  /** Maps the active project's existing database profile to the plugin's runtime variables. */
-  async function getProjectDatabaseEnv(projectName: string): Promise<Record<string, string>> {
-    const projectEnv = await GetProjectEnv(projectName);
-    const databaseConfig = projectEnv?.database;
-    if (!isRecord(databaseConfig)) {
-      throw new Error(
-        "No database configuration is saved for this project. Add one under Project Env before starting.",
-      );
-    }
-
-    const settings = databaseConfig;
-
-    const profileSetting = (settings: Record<string, unknown>, ...names: string[]) => {
-      const key = Object.keys(settings).find((candidate) =>
-        names.includes(normalizedEnvKey(candidate)),
-      );
-      return key ? settings[key] : undefined;
-    };
-    const setting = (...names: string[]) => {
-      return profileSetting(settings, ...names);
-    };
-    const asString = (value: unknown) => {
-      if (typeof value === "string" || typeof value === "number") return String(value);
-      return "";
-    };
-    const values: Record<string, string> = {
-      DB_HOST: asString(setting("DB_HOST", "HOST")),
-      DB_PORT: asString(setting("DB_PORT", "PORT")),
-      DB_USER: asString(setting("DB_USER", "USER")),
-      DB_PASSWORD: asString(setting("DB_PASSWORD", "PASSWORD")),
-      DB_NAME: asString(setting("DB_NAME", "DATABASE", "NAME")),
-      DB_SSLMODE: asString(setting("DB_SSLMODE", "SSL")),
-      DB_TIMEOUT: asString(setting("DB_TIMEOUT", "TIMEOUT")),
-    };
-    const requiredKeys = ["DB_HOST", "DB_PORT", "DB_USER", "DB_NAME"] as const;
-    const missing = requiredKeys.filter((key) => !values[key].trim());
-    if (missing.length > 0) {
-      throw new Error(
-        `The saved database configuration is missing ${missing.join(", ")}. Update it before starting.`,
-      );
-    }
-    return values;
   }
 
   function openRequiredEnvDialog(
@@ -927,6 +962,10 @@ export function useHeaderPluginActions() {
     projectLogOutput,
     activeEnvType,
     compiling,
+    showCompiledDatabaseSql,
+    compiledDatabaseSql,
+    writingDatabaseSchema,
+    databaseSchemaWritten,
     projectAction,
     openingCompiledProject,
     showRequiredEnvDialog,
@@ -937,6 +976,8 @@ export function useHeaderPluginActions() {
     createEnvConfig,
     openDependenciesDialog,
     compileActiveTab,
+    closeCompiledDatabaseSql,
+    writeCompiledDatabaseSchema,
     scaffoldProject,
     compileFullProject,
     startProject,

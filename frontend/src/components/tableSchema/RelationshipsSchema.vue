@@ -1,5 +1,6 @@
 <template>
   <div class="q-my-md">
+    
     <div class="text-subtitle1 text-bold q-mb-md">Foreign Keys</div>
     <q-markup-table
       bordered
@@ -12,7 +13,7 @@
           <th class="text-center">Actions</th>
           <th
             class="text-left"
-            v-for="key in Object.keys(foreignKeys[0] || {})"
+            v-for="key in columns"
             :key="key"
           >
             {{ key }}
@@ -137,6 +138,7 @@ import { io } from "#/wailsjs/go/models";
 import { useOptions } from "~/store/optionsRegistry";
 import TableCellEditor from "../TableCellEditor.vue";
 
+const columns = ["Actions", "Name", "Local Field", "Referenced Table", "Referenced Field", "On Delete", "On Update"];
 const props = defineProps<{
   entity: io.Entity;
   foreignKeys: io.ForeignKeys[];
